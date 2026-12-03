@@ -557,7 +557,9 @@ bool CNewsgroup::storechunk(ChunkFetch & cf, FetchResult result)
 	// back above. So one still missing now wasn't fetched. Marked now,
 	// the chunk served it as absent until the group timeout ran out
 	// ("." without it, 423). It isn't marked then, as after a failed
-	// fetch: the next request fetches it again.
+	// fetch: the next request fetches it again. (After a failed resize
+	// that holds, since the resize cleared the old mark. dropbad leaves
+	// an older mark in place; that is a separate, older issue.)
 	bool lost = false;
 	if (!cf.have.empty()) {
 		for (f = first; f <= top; f++) {
@@ -1211,6 +1213,10 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 	// taken, or that was stored above, has gone meanwhile (as in
 	// storechunk: another session's resize_index freed it and then
 	// failed for want of space): marked, the chunk served it as absent.
+	// (That resize has cleared the chunk's old mark, so not marking is
+	// enough. A record dropped as unreadable, by dropbad, also counts as
+	// gone here, but dropbad leaves an older mark in place: a separate,
+	// older issue.)
 	bool lost = false;
 	for (f = first; whole && a <= f && f <= top; f++) {
 		if (lstgrp[f - a] && kind[f - a] && !NVArray::shas_element(f)) {
