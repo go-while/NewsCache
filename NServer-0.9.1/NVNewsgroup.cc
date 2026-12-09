@@ -231,6 +231,13 @@ void NVNewsgroup::dropbad(artnum_t nbr, const string &bad)
 			    << " unreadable, dropped\n";
 			std::string id = recordmsgid(data, szdata);
 			NVArray::sdel(nbr - arrfst);
+			// Its chunk's mark goes too, so the next list fetches
+			// the chunk again; marked, the chunk would serve the
+			// article as absent until the group timeout ran out.
+			SyncEnt e;
+			artnum_t c = nbr / OVERVIEW_CHUNK;
+			if (getsync(c, &e) && e.through >= nbr)
+				setsync(c, 0, 0);
 			if (!id.empty() && History::enabled() && is_named_file(true)) {
 				try {
 					History::remove(id.c_str(), name(), nbr);
