@@ -486,6 +486,21 @@ NewsCache sets no umask: under the usual umask 022 its files there are
 readable by every local user, which the directory's mode prevents, for
 the files of older versions too.
 
+Keep enough free space on the spool's file system. @code{SpoolSize} is
+the target @command{newscacheclean} purges the cached articles and
+databases down to when it runs (posts waiting to be sent and
+@file{.badArticles} are left alone); NewsCache doesn't keep to it
+between runs. On a full disk NewsCache goes
+on serving reads and passes on from the news server what it can't store;
+a post it would have to queue for later is refused (@code{441}). Two
+gaps remain: a list sent from the cache (@code{OVER}, @code{XOVER},
+@code{HDR}, @code{XHDR}, @code{XPAT}, and @code{LISTGROUP} where the
+news server doesn't support it) can leave out articles when the group's
+database can't grow while the list is sent, and a prefetch run of
+@command{updatenews} skips the rest of the block of 10000 article
+numbers it was storing, or the whole group when its database can't
+grow (a later run tries again, once there is space).
+
 @example
 SpoolDirectory /lhome/newscache/NSpool
 SpoolSize 100000
