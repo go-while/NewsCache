@@ -64,6 +64,18 @@ struct StoredGroup:public NVNewsgroup {
 		value += '\0';
 		NVArray::sset(0, value.data(), value.size());
 	}
+	// chunk 0 synchronized now, up to through
+	void mark_synced(artnum_t through) {
+		NVLock guard(*this, NVcontainer::ExclLock);
+		setsync(0, nvtime(NULL), through);
+	}
+	// how far chunk 0 counts as synchronized (0: not at all)
+	artnum_t synced_through() {
+		NVLock guard(*this, NVcontainer::ShrdLock);
+		SyncEnt ent;
+		getsync(0, &ent);
+		return ent.time ? ent.through : 0;
+	}
 };
 
 struct ChunkRangeProbe:public CNewsgroup {
@@ -623,12 +635,17 @@ int main(void)
 	}
 
 	// An unchanged unreadable record still goes, so a later request can
-	// fetch it again instead of getting stuck on the same bad copy.
+	// fetch it again instead of getting stuck on the same bad copy. Its
+	// chunk's mark goes with it: still marked, a list would serve the
+	// article as absent until the group timeout ran out.
 	ng.store_bad_inline();
+	ng.mark_synced(1);
+	CHECK(ng.synced_through() == 1);
 	a = ng.getarticle(1);
 	CHECK(a == NULL);
 	delete a;
 	CHECK(!ng.hasrecord(1));
+	CHECK(ng.synced_through() == 0);
 
 #ifdef NEWSCACHE_TEST_DROPBAD_RACE
 	replaced_before_cleanup(dir, fmt);
