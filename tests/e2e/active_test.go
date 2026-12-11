@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	testkit "github.com/go-while/nntp-testkit"
 	"github.com/go-while/nntp-testkit/client"
 	"github.com/go-while/nntp-testkit/fakeserver"
 	"github.com/go-while/nntp-testkit/proc"
@@ -25,7 +26,7 @@ import (
 func TestIncompleteActiveRetry(t *testing.T) {
 	e := newEnv(t)
 	e.addArticles("test.alpha", 1)
-	_, port, err := net.SplitHostPort(deadAddr(t))
+	_, port, err := net.SplitHostPort(testkit.DeadAddr(t, "127.0.0.1"))
 	if err != nil {
 		t.Fatal(err)
 	}

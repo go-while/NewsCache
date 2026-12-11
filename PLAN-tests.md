@@ -119,10 +119,10 @@ The generic parts live in the shared module
   access list.
 - `bugs_test.go`: one test per bug below, plus controls and regressions.
 
-**Known bugs are skipped by default:** `knownBug(t, "NC-n", ...)`. With
-`NEWSCACHE_KNOWN_BUGS=fail` they run and fail, which is what you want while
-fixing one. The fix commit removes the `knownBug` line. None is open right
-now.
+**Known bugs are skipped by default:** `testkit.KnownBug(t, "NC-n", ...)`.
+With `NNTP_TEST_KNOWN_BUGS=fail` they run and fail, which is what you want
+while fixing one. The fix commit removes the `KnownBug` line. None is open
+right now.
 
 **Running:**
 - `make check` runs `tests/e2e/run.sh`. It runs `go test` when Go is in `PATH`

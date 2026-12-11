@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	testkit "github.com/go-while/nntp-testkit"
 	"github.com/go-while/nntp-testkit/client"
 	"github.com/go-while/nntp-testkit/fakeserver"
 	"github.com/go-while/nntp-testkit/proc"
@@ -599,7 +600,7 @@ func TestArticleIDServerDown(t *testing.T) {
 	st.AddGroup("test.gamma", "on C")
 	st.AddArticle("test.gamma", groupArticle("test.gamma", 1, []string{"body on C"}))
 	c3 := fakeserver.New(t, fakeserver.Options{Store: st})
-	host, port, err := net.SplitHostPort(deadAddr(t))
+	host, port, err := net.SplitHostPort(testkit.DeadAddr(t, "127.0.0.1"))
 	if err != nil {
 		t.Fatal(err)
 	}

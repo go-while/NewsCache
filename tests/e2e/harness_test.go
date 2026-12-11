@@ -147,59 +147,19 @@ func (e *env) retryTLSAddr(output string) bool {
 	return true
 }
 
-// freeAddr returns a 127.0.0.1 address with a port that was free a moment ago.
+// freeAddr returns a 127.0.0.1 address with a port that was free a moment
+// ago (testkit.FreePort: on 0.0.0.0 and [::] too).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(testkit.FreePort(t)))
 }
 
 // freeDefaultPort returns a port that is free on every address, as
-// ListenTo DEFAULT binds it (the wildcard, IPv4 and IPv6), not only on
-// 127.0.0.1 like freeAddr's.
+// ListenTo DEFAULT binds it (the wildcard, IPv4 and IPv6): testkit.FreePort
+// checks 0.0.0.0 and [::] as well as 127.0.0.1.
 func freeDefaultPort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	_, port, err := net.SplitHostPort(l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return port
-}
-
-// deadAddr returns an address on 127.0.0.1 where connections are refused
-// until the test ends: a socket is bound there that doesn't listen. A
-// port from freeAddr is free again at once, and the test's own fake
-// upstream may get it; without SO_REUSEADDR on this socket, no other
-// socket can bind the port while it is held.
-func deadAddr(t *testing.T) string {
-	t.Helper()
-	syscall.ForkLock.RLock()
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
-	if err == nil {
-		syscall.CloseOnExec(fd)
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Close(fd) })
-	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		t.Fatal(err)
-	}
-	sa, err := syscall.Getsockname(fd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(sa.(*syscall.SockaddrInet4).Port))
+	return strconv.Itoa(testkit.FreePort(t))
 }
 
 // DefaultAccessList allows inetd sessions (client name "stdin") and
@@ -608,18 +568,6 @@ func (e *env) addArticlesXref(group string, n int, xref bool) []string {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-// knownBug marks a test that shows a known NewsCache bug. By default the test
-// is skipped with the bug's ID; NEWSCACHE_KNOWN_BUGS=fail runs it as a normal
-// failing test (use this when working on the fix).
-func knownBug(t *testing.T, id, what string) {
-	t.Helper()
-	if os.Getenv("NEWSCACHE_KNOWN_BUGS") == "fail" {
-		t.Logf("known bug %s: %s", id, what)
-		return
-	}
-	t.Skipf("known bug %s: %s (NEWSCACHE_KNOWN_BUGS=fail to run)", id, what)
 }
 
 var logModes = struct {

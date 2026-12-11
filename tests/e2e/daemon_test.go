@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	testkit "github.com/go-while/nntp-testkit"
 	"github.com/go-while/nntp-testkit/client"
 	"github.com/go-while/nntp-testkit/proc"
 )
@@ -1894,40 +1895,17 @@ func TestSIGTERMNoReconnect(t *testing.T) {
 	}
 }
 
-// fullListener: a listening socket on 127.0.0.1 whose queue is full, so
-// that a connect to it waits (its SYN goes unanswered) instead of being
-// refused. The test is skipped where such a connect doesn't wait.
+// fullListener: an address on 127.0.0.1 where a connect waits (its SYN
+// goes unanswered) instead of being refused (testkit.BlackholeAddr: a
+// listen queue filled up). The test is skipped where such a connect
+// doesn't wait.
 func fullListener(t *testing.T) (host, port string) {
 	t.Helper()
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	host, port, err := net.SplitHostPort(testkit.BlackholeAddr(t, "127.0.0.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { syscall.Close(fd) })
-	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Listen(fd, 0); err != nil {
-		t.Fatal(err)
-	}
-	sa, err := syscall.Getsockname(fd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	port = strconv.Itoa(sa.(*syscall.SockaddrInet4).Port)
-	for i := 0; i < 8; i++ {
-		c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 300*time.Millisecond)
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			return "127.0.0.1", port
-		}
-		if err != nil {
-			t.Skipf("a connect to a full listen queue fails here: %v", err)
-		}
-		t.Cleanup(func() { c.Close() })
-	}
-	t.Skip("a connect to a full listen queue doesn't wait here")
-	return "", ""
+	return host, port
 }
 
 // connecting reports whether a connection to 127.0.0.1:port waits for

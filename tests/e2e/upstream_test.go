@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	testkit "github.com/go-while/nntp-testkit"
 	"github.com/go-while/nntp-testkit/client"
 	"github.com/go-while/nntp-testkit/fakeserver"
 )
@@ -1912,7 +1913,7 @@ func TestUpstreamLowZero(t *testing.T) {
 // 411, and a group the spool knows is still served from it while the
 // upstream is down.
 func TestGroupUpstreamFault403(t *testing.T) {
-	_, deadPort, err := net.SplitHostPort(deadAddr(t))
+	_, deadPort, err := net.SplitHostPort(testkit.DeadAddr(t, "127.0.0.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
