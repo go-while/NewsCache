@@ -182,6 +182,54 @@ func TestMessageIDCrosspost(t *testing.T) {
 	}
 }
 
+// TestMessageIDCrosspostOffline: a crosspost whose article the spool
+// holds in test.alpha and only its overview record in test.beta is served
+// by message-ID offline while test.beta is selected (it got 430: only the
+// overview's group was tried for the body).
+func TestMessageIDCrosspostOffline(t *testing.T) {
+	e := historyEnv(t)
+	e.addArticles("test.alpha", 1)
+	e.addArticles("test.beta", 1)
+	id := "<cross-offline@upstream.test>"
+	for _, g := range []string{"test.alpha", "test.beta"} {
+		e.Store.AddArticle(g, fakeserver.Article{
+			Number:    2,
+			MessageID: id,
+			Headers: []string{
+				"From: poster@upstream.test",
+				"Subject: crossposted",
+				"Newsgroups: test.alpha,test.beta",
+				"Xref: upstream.test test.alpha:2 test.beta:2",
+			},
+			Body: []string{"crossposted body"},
+		})
+	}
+	c := e.session()
+	c.Cmd("GROUP test.alpha")
+	if code, line := c.Cmd("ARTICLE 2"); code != 220 {
+		t.Fatalf("ARTICLE 2 in test.alpha: %q", line)
+	}
+	c.ReadDotLines()
+	c.Cmd("GROUP test.beta")
+	if code, line := c.Cmd("OVER 1-2"); code != 224 {
+		t.Fatalf("OVER in test.beta: %q", line)
+	}
+	c.ReadDotLines()
+	c.Cmd("QUIT")
+
+	e.ServerOptions = "offline"
+	c2 := e.session()
+	if code, line := c2.Cmd("GROUP test.beta"); code != 211 {
+		t.Fatalf("GROUP test.beta offline: %q", line)
+	}
+	if code, line := c2.Cmd("ARTICLE %s", id); code != 220 {
+		t.Fatalf("ARTICLE %s offline in test.beta: %q", id, line)
+	}
+	if lines := c2.ReadDotLines(); !containsLine(lines, "crossposted body") {
+		t.Errorf("ARTICLE %s: wrong article: %q", id, lines)
+	}
+}
+
 // TestMessageIDStaleEntry: when the group's database is gone (as after
 // newscacheclean removed it), the history's entry is stale; the article
 // comes from upstream by message-ID.

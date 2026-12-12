@@ -1440,7 +1440,8 @@ static Newsgroup *open_group(ClientData * clt, const string & group,
  * overview record. Locations whose record is gone or holds another
  * article are dropped from the history; a location that couldn't be read
  * (an exception: no file descriptor, lock timeout) stays. Returns 0 if the
- * spool has none.
+ * spool has none. With body, a location that holds the article itself
+ * wins over one with only the overview record.
  */
 // Orders history locations: the client's current group, then groups the
 // client may read, then the others.
@@ -1460,39 +1461,47 @@ struct LocationOrder {
 };
 
 static int spool_locate(ClientData * clt, const char *id, string & group,
-			artnum_t & nbr, string & over)
+			artnum_t & nbr, string & over, bool body = false)
 {
 	vector < History::Location > locs;
 	if (History::lookup(id, locs) <= 0)
 		return 0;
 	// the current group first, then the groups the client may read
 	std::stable_sort(locs.begin(), locs.end(), LocationOrder(clt));
+	int held = 0;		// a location with only the overview record
 	for (size_t i = 0; i < locs.size(); i++) {
 		Newsgroup *g = NULL;
-		bool own = false, found = false;
+		bool own = false, found = false, whole = true;
+		string o;
 		try {
 			g = open_group(clt, locs[i].group, &own);
 			NVNewsgroup *nvg = dynamic_cast < NVNewsgroup * >(g);
 			if (nvg)
-				found = nvg->history_over(id, locs[i].nbr, over);
+				found = nvg->history_over(id, locs[i].nbr, o);
+			if (found && body)
+				whole = nvg->spooled(locs[i].nbr);
 		}
 		catch(...) {
 			// Could not verify this location. Try the next one.
 		}
 		if (own && g)
 			clt->srvr->freegroup(g);
-		if (found) {
+		if (found && (whole || !held)) {
 			group = locs[i].group;
 			nbr = locs[i].nbr;
-			return 1;
+			over = o;
+			if (whole)
+				return 1;
+			held = 1;
 		}
 	}
-	return 0;
+	return held;
 }
 
 /*
- * The article with message-ID id from the spool. If the spool has only
- * its overview record, it is fetched by number from the news server and
+ * The article with message-ID id from the spool, from any group that
+ * holds it (offline, the only way to it). If the spool has only its
+ * overview record, it is fetched by number from the news server and
  * stored, so an article crossposted to several groups is fetched once.
  * Returns 0 if the spool doesn't have it (or the fetch failed). On
  * success *readable tells whether the group it was found in is one the
@@ -1503,7 +1512,7 @@ static int spool_article(ClientData * clt, const char *id, Article & a,
 {
 	string group, over;
 	artnum_t nbr;
-	if (!spool_locate(clt, id, group, nbr, over))
+	if (!spool_locate(clt, id, group, nbr, over, true))
 		return 0;
 	Newsgroup *g = NULL;
 	bool own = false;
