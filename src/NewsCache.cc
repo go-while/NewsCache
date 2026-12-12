@@ -1832,9 +1832,10 @@ int ns_article(ClientData * clt, int argc, char *argv[])
 		Article *a;
 
 		if ((a = clt->grp->getarticle(nbr)) == NULL) {
-			(*clt->
-			 co) <<
-		      "423 no such article number in this group\r\n";
+			// the current article is gone: 420 (RFC 3977 6.2.1.2)
+			(*clt->co) << (argc == 1 ?
+			    "420 current article number is invalid\r\n" :
+			    "423 no such article number in this group\r\n");
 			return -1;
 		}
 		try {
@@ -1924,9 +1925,9 @@ int ns_stat(ClientData * clt, int argc, char *argv[])
 		if (o && *o)
 			mid = of->getfield(o, "Message-ID:", 0);
 		if (mid.empty()) {
-			(*clt->
-			 co) <<
-		      "423 no such article number in this group\r\n";
+			(*clt->co) << (argc == 1 ?
+			    "420 current article number is invalid\r\n" :
+			    "423 no such article number in this group\r\n");
 			return -1;
 		}
 		(*clt->co) << "223 " << nbr << " " << mid << " status\r\n";
@@ -3384,8 +3385,10 @@ int ns_hdr(ClientData * clt, int argc, char *argv[])
 	os.flush();
 	if (ls.used())
 		(*clt->co) << ".\r\n";
-	else
+	else if (argc == 3)
 		(*clt->co) << "423 no articles in that range\r\n";
+	else
+		(*clt->co) << "420 current article number is invalid\r\n";
 	return 0;
 }
 

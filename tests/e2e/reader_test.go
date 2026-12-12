@@ -1302,6 +1302,38 @@ func TestOverNoCurrentArticle(t *testing.T) {
 	}
 }
 
+// TestGoneCurrentArticle: when the current article no longer exists,
+// ARTICLE, HEAD, BODY, STAT and HDR without a number answer 420 (RFC 3977
+// 6.2.1.2, 8.5.2), not 423, which is for a number the client gave.
+func TestGoneCurrentArticle(t *testing.T) {
+	e := newEnv(t)
+	e.ServerOptions = "not-cached"
+	e.addArticles("test.alpha", 2)
+	c := e.session()
+	if code, line := c.Cmd("GROUP test.alpha"); code != 211 {
+		t.Fatalf("GROUP: %q, want 211", line)
+	}
+	if !e.Store.RemoveArticle("test.alpha", 1) {
+		t.Fatal("remove article 1")
+	}
+	for _, tc := range []struct {
+		cmd  string
+		code int
+	}{
+		{"ARTICLE", 420}, {"HEAD", 420}, {"BODY", 420}, {"STAT", 420},
+		{"HDR Subject", 420}, {"ARTICLE 1", 423}, {"STAT 1", 423},
+		{"HDR Subject 1", 423},
+	} {
+		code, line := c.Cmd("%s", tc.cmd)
+		if code >= 220 && code <= 225 && code != 223 {
+			c.ReadDotLines()
+		}
+		if code != tc.code {
+			t.Errorf("%s: %q, want %d", tc.cmd, line, tc.code)
+		}
+	}
+}
+
 // TestNewgroupsFormat: NEWGROUPS lists the new groups in the format of
 // LIST ACTIVE, "group high low status" (RFC 3977 7.3.2, also RFC 977).
 // NewsCache printed the LIST ACTIVE.TIMES format, "group time creator".
