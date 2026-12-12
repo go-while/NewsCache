@@ -2575,9 +2575,13 @@ int RServer::post(Article * article)
 	} while (i < sc);
 
 	free(mpe);
+	// A server not reached keeps the article for the next run, even when
+	// another refused it: that refusal doesn't concern this server.
+	if (spool)
+		return -1;
 	if (!err)
-		return spool ? -1 : 0;
-	if (err && !posts) {
+		return 0;
+	if (!posts) {
 		throw
 		    InvalidArticleError
 		    ("illegaly formatted article or no post permission",

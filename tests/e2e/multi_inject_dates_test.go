@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-while/nntp-testkit/fakeserver"
 )
 
 // A proto-article offered to multiple injecting agents must have the same
@@ -166,5 +168,55 @@ func TestMultiInjectorGeneratedIDsDiffer(t *testing.T) {
 		if len(id1) != 1 || len(id2) != 1 || id1[0] == id2[0] {
 			t.Errorf("server %s Message-IDs %q and %q must differ", name, id1, id2)
 		}
+	}
+}
+
+// A crossposted article spooled while both injectors were offline: when the
+// next updatenews run finds A refusing it and B failing (403 to STAT), it
+// stays spooled for B (it went to .badArticles, and B never got it).
+func TestMultiInjectorRefusedKeepsOffline(t *testing.T) {
+	e, _ := twoServers(t, "offline")
+	e.ServerOptions = "offline"
+	st := fakeserver.NewStore()
+	st.AddGroup("test.beta", "on B")
+	b := fakeserver.New(t, fakeserver.Options{Store: st, Faults: fakeserver.Faults{
+		Override: map[string][]string{"STAT": {"403 temporarily unavailable"}}}})
+	e.ExtraServers = serverBlockOpts(b, "test.beta", "offline")
+	c := e.session()
+	if code, line := c.Cmd("POST"); code != 340 {
+		t.Fatalf("POST: %q", line)
+	}
+	if err := c.Send("Newsgroups: test.alpha,test.beta\r\nFrom: poster@client.test\r\nSubject: refused on A\r\n\r\nbody\r\n.\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if code, line, err := c.ReadStatus(); err != nil || code != 240 {
+		t.Fatalf("POST result: %q %v", line, err)
+	}
+	c.Cmd("QUIT")
+	if queued := spooledIn(t, e, ".artSpool"); len(queued) != 1 {
+		t.Fatalf("spooled posts: %q, want one", queued)
+	}
+	// (updatenews contacts offline servers too)
+	upstreamWith(t, e, fakeserver.Options{Faults: fakeserver.Faults{
+		Override: map[string][]string{"POST": {"440 posting not allowed"}}}})
+	e.writeConf()
+	if out, err := exec.Command(updatenewsBin(t, e), "-c", e.Conf).CombinedOutput(); err != nil {
+		t.Fatalf("updatenews with B failing: %v\n%s", err, out)
+	}
+	if queued := spooledIn(t, e, ".artSpool"); len(queued) != 1 {
+		t.Fatalf("after A refused and B failed: spooled %q, want the post kept", queued)
+	}
+	// B works again (a new instance in its place)
+	ok := fakeserver.New(t, fakeserver.Options{Store: st})
+	e.ExtraServers = serverBlockOpts(ok, "test.beta", "")
+	e.writeConf()
+	if out, err := exec.Command(updatenewsBin(t, e), "-c", e.Conf).CombinedOutput(); err != nil {
+		t.Fatalf("updatenews with B back: %v\n%s", err, out)
+	}
+	if queued := spooledIn(t, e, ".artSpool"); len(queued) != 0 {
+		t.Errorf("post still spooled after B took it: %q", queued)
+	}
+	if posts := ok.Articles(); len(posts) != 1 {
+		t.Fatalf("B got %d posts, want the spooled one once", len(posts))
 	}
 }
