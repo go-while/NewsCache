@@ -39,6 +39,7 @@ int RNewsgroup::load(artnum_t nbr)
 	_cl = b;
 	try {
 		_RemoteServer->overviewdb(this, a, b);
+		_loaded = nvtime(NULL);
 	}
 	catch(Error & e) {
 		slog.p(Logger::Error) << "overview of " << name() << " "
