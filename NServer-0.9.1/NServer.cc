@@ -3067,6 +3067,7 @@ Newsgroup *CServer::getgroup_once(const char *name)
 		RNewsgroup *grp =
 		    new RNewsgroup(this, _OverviewFormat, name);
 		grp->setsize(grpinfo->first(), grpinfo->last());
+		grp->setttl(mpe->groupTimeout);
 		return grp;
 	}
 

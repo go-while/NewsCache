@@ -2838,3 +2838,47 @@ func TestUpstreamTLSReadTimeoutOnce(t *testing.T) {
 		t.Errorf("ARTICLE 1 failed after %v, want about ReadTimeout (3 s)", took)
 	}
 }
+
+// TestNotCachedRegroupAfterTimeout: a client reads a not-cached group, an
+// article in its middle is cancelled upstream, and after GroupTimeout the
+// client selects the group again on the same connection. The group's
+// numbers stay 1-3, and the overview records fetched before were kept:
+// OVER still listed the cancelled article and STAT answered 223 for it,
+// while ARTICLE got 423 from the news server. The records are now fetched
+// anew, as GroupTimeout says.
+func TestNotCachedRegroupAfterTimeout(t *testing.T) {
+	const group = "test.alpha"
+	e := newEnv(t)
+	e.ServerOptions = "not-cached"
+	e.GroupTimeout = 3
+	e.addArticles(group, 3)
+	c := e.session()
+	if code, line := c.Cmd("GROUP %s", group); code != 211 {
+		t.Fatalf("GROUP: %q", line)
+	}
+	wantNumbers(t, "first XOVER 1-3", xover(t, c, 1, 3), 1, 2, 3)
+	if !e.Store.RemoveArticle(group, 2) {
+		t.Fatal("remove article 2 upstream")
+	}
+	// within GroupTimeout the records fetched before still count
+	if code, line := c.Cmd("GROUP %s", group); code != 211 {
+		t.Fatalf("GROUP within GroupTimeout: %q", line)
+	}
+	overs := e.Upstream.Count("OVER") + e.Upstream.Count("XOVER")
+	wantNumbers(t, "XOVER 1-3 within GroupTimeout", xover(t, c, 1, 3), 1, 2, 3)
+	if n := e.Upstream.Count("OVER") + e.Upstream.Count("XOVER") - overs; n != 0 {
+		t.Errorf("XOVER within GroupTimeout asked the news server %d times, want none", n)
+	}
+	// GroupTimeout has passed (it counts whole seconds)
+	time.Sleep(4200 * time.Millisecond)
+	if code, line := c.Cmd("GROUP %s", group); code != 211 || !strings.HasPrefix(line, "211 3 1 3 ") && !strings.HasPrefix(line, "211 2 1 3 ") {
+		t.Fatalf("GROUP after GroupTimeout: %q, want 211 with 1-3", line)
+	}
+	wantNumbers(t, "XOVER 1-3 after GroupTimeout", xover(t, c, 1, 3), 1, 3)
+	if code, line := c.Cmd("STAT 2"); code != 423 {
+		t.Errorf("STAT 2 (cancelled upstream) after GroupTimeout: %q, want 423", line)
+	}
+	if code, line := c.Cmd("STAT 3"); code != 223 {
+		t.Errorf("STAT 3 after GroupTimeout: %q, want 223", line)
+	}
+}

@@ -45,6 +45,10 @@ class RNewsgroup:public Newsgroup {
 	artnum_t _first, _last;
 	// the numbers whose records are in _OverviewDB (_cf > _cl: none)
 	artnum_t _cf, _cl;
+	// when they were fetched; the group's GroupTimeout (-1: none, keep
+	// them while the numbers stay)
+	nvtime_t _loaded;
+	long _ttl;
 
 	// News stuff
 	RServer *_RemoteServer;
@@ -61,7 +65,7 @@ class RNewsgroup:public Newsgroup {
 
 	RNewsgroup(RServer * srvr, OverviewFmt * fmt, const char *name)
 		: Newsgroup(fmt, name), _first(1), _last(0), _cf(1), _cl(0),
-		  _RemoteServer(srvr)
+		  _loaded(0), _ttl(-1), _RemoteServer(srvr)
 	{ }
 
 	~RNewsgroup()
@@ -73,6 +77,18 @@ class RNewsgroup:public Newsgroup {
 	}
 
 	virtual void setsize(artnum_t f, artnum_t l);
+
+	void setttl(long ttl) {
+		_ttl = ttl;
+	}
+	// GROUP again after GroupTimeout: a new group object, so the records
+	// are compared with the news server anew, like the group's numbers
+	// (articles cancelled there go, also when first and last stay).
+	bool needs_reopen(bool reselect) override {
+		nvtime_t now = nvtime(NULL);
+		return reselect && _ttl >= 0 && _cf <= _cl &&
+		    (_loaded > now || _loaded + _ttl < now);
+	}
 
 	virtual void prefetchGroup(int lockgrp = 1) {
 	}
