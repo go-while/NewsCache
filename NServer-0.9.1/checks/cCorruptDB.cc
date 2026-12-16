@@ -800,6 +800,41 @@ static void longer_file_accounting(const string & dir)
 	unlink(fn.c_str());
 }
 
+// A process killed in nvfree after it freed a block and before it
+// counted it in the header's bytes_free leaves that statistic short;
+// later allocations can take it below zero, where it wraps. The file
+// itself is sound and must not be moved aside as damaged.
+static void bytes_free_wrapped(const string & dir)
+{
+	string fn = dir + "/bytesfree.db";
+	const char *d;
+	size_t sz;
+	{
+		NVArray a(fn.c_str());
+		a.setsize(0, 9);
+		a.set(1, "one", 4);
+	}
+	// Header: two ints, then size, mtime, freelist, bytes_free
+	unsigned long wrapped = (unsigned long) -16;
+	int fd = open(fn.c_str(), O_WRONLY);
+	CHECK(fd >= 0 && pwrite(fd, &wrapped, sizeof(wrapped),
+				8 + 3 * sizeof(unsigned long)) ==
+	      (ssize_t) sizeof(wrapped));
+	close(fd);
+	{
+		NVArray a(fn.c_str());
+		a.get(1, &d, &sz);
+		CHECK(d && strcmp(d, "one") == 0);
+		if (d) {	// (a new, empty file has no index for set)
+			a.set(2, "two", 4);
+			a.get(2, &d, &sz);
+			CHECK(d && strcmp(d, "two") == 0);
+		}
+	}
+	CHECK(!exists(fn + ".bad"));
+	unlink(fn.c_str());
+}
+
 // 7. Back to the caller's outer lock: the file grew under the inner one
 // (through a second object of this process), and the outer remap fails.
 // The outer lock must not stay held with no mapping.
@@ -927,6 +962,7 @@ int main(int argc, char *argv[])
 		open_lock_eintr(dir);
 		longer_file(dir);
 		longer_file_accounting(dir);
+		bytes_free_wrapped(dir);
 	}
 	for (int r = 0; r < 20 && failures == 0; r++)
 		race(dir, r);

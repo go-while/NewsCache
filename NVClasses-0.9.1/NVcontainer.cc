@@ -281,10 +281,13 @@ void NVcontainer::make_current()
 	}
 	{
 		nvoff_t fl = mem_hdr->freelist;
+		// (Not bytes_free: a statistic nothing reads. A process
+		// killed in nvfree before it counted the freed block leaves
+		// it short, and it can later wrap below zero; the file was
+		// moved aside as damaged then.)
 		if (fl < sizeof(Header) || fl > mem_sz - sizeof(FreeList) ||
 		    fl % sizeof(unsigned long) ||
-		    ((FreeList *) (mem_p + fl))->size > mem_sz - fl ||
-		    mem_hdr->bytes_free > mem_sz) {
+		    ((FreeList *) (mem_p + fl))->size > mem_sz - fl) {
 			corrupt("bad free list in the header");
 			return;
 		}
