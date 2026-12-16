@@ -246,6 +246,8 @@ void CNewsgroup::setsize(artnum_t f, artnum_t l)
 			setknownlast(l);	// (an index without header: resizes)
 		}
 		catch(const SystemError & e) {
+			if (!mem_p)	// (not mapped again: see setsize)
+				throw;
 			slog.p(Logger::Error) << name() << ": the spool's index "
 			    << "can't be resized, keeping it\n";
 			e.print();
