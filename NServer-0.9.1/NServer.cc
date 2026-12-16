@@ -2231,8 +2231,9 @@ void RServer::post(MPListEntry * srvr, Article * article)
 		// article was refused (postspooled moved it to .badArticles).
 		// A STAT that fails (no reply, an unexpected one) says nothing
 		// about the article: the error goes to the caller, which
-		// queues it in the spool. Without a Message-ID there is no way
-		// to ask, and the article is sent again (at least once).
+		// queues it in the spool. Without a Message-ID, or from a
+		// server that refuses STAT (502, 480), there is no way to
+		// ask, and the article is sent again (at least once).
 		if (have_msgid) {
 			// not a fixed buffer, see RServer::article(id)
 			cmd = "stat " + msgid + "\r\n";
@@ -2256,6 +2257,20 @@ void RServer::post(MPListEntry * srvr, Article * article)
 					    <<
 					    "illegal response code to <stat <id>> request\n"
 					    << p;
+				} else if (NNTP_ISCODE(p, "502") ||
+					   NNTP_ISCODE(p, "480")) {
+					// An account that may post but not
+					// read (a PostTo server): no way to
+					// ask. The article goes out as one
+					// without a Message-ID would, at
+					// least once; it was queued instead,
+					// and every later try asked again.
+					slog.p(Logger::Notice) << "news server "
+					    << _CurrentServer->hostname
+					    << " refuses STAT (" << resp
+					    << "), posting " << msgid
+					    << " without asking for it\n";
+					have_msgid = false;
 				} else {
 					string c(cmd), e("223|430");
 					reply_unexpected(resp);
