@@ -1,4 +1,5 @@
 #include <vector>
+#include "CrashOrder.h"
 #include "NVArray.h"
 #include "Error.h"
 
@@ -54,9 +55,13 @@ void NVArray::sclear(void)
 	n = arrlst - arrfst + 1;
 	for (i = 0; i < n; i++)
 		if (arrtab[i]) {
-			nvfree(arrtab[i]);
-			// (left set, a later ssetsize copied the freed blocks)
+			// out of the index first (left set, a later ssetsize
+			// copied the freed blocks; a process killed before
+			// the free leaks the block only)
+			nvoff_t o = arrtab[i];
 			arrtab[i] = 0;
+			NV_STORE_BARRIER();
+			nvfree(o);
 		}
 }
 
@@ -90,20 +95,26 @@ void NVArray::sset(unsigned long i, const char *data, size_t szdata)
 	// record stays in place instead of a freed block in the index
 	nvoff_t x, old = arrtab[i];
 
+	// written whole, then indexed, then the old one freed (see
+	// NVNewsgroup::setarticle)
 	x = nvalloc(szdata + sizeof(unsigned long));
-	if (old)
-		nvfree(old);
-	arrtab[i] = x;
 	*((unsigned long *) (mem_p + x)) = szdata;
 	memcpy(mem_p + x + sizeof(unsigned long), data, szdata);
+	NV_STORE_BARRIER();
+	arrtab[i] = x;
+	NV_STORE_BARRIER();
+	if (old)
+		nvfree(old);
 }
 
 void NVArray::sdel(unsigned long i)
 {
 	need_mapping();
 	if (arrtab[i]) {
-		nvfree(arrtab[i]);
-		arrtab[i] = 0;
+		nvoff_t o = arrtab[i];
+		arrtab[i] = 0;	// (out of the index before it is freed)
+		NV_STORE_BARRIER();
+		nvfree(o);
 	}
 }
 
