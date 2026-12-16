@@ -3,7 +3,8 @@
 ## Libraries
 noinst_LIBRARIES = libnvcontainer.a
 
-libnvcontainer_a_SOURCES =	Error.h\
+libnvcontainer_a_SOURCES =	CrashOrder.h\
+	Error.h\
 	Logger.cc\
 	Logger.h\
 	NVArray.cc\

@@ -14,6 +14,7 @@
 
 #include "Error.h"
 #include "Logger.h"
+#include "CrashOrder.h"
 #include "NVHash.h"
 #include "History.h"
 #include "md5.h"
@@ -225,9 +226,16 @@ class Shard:public NVHash {
 		if (r == prev) {
 			hashtab[b] = 0;
 		} else {
-			prev->next = r->next;
+			// The bucket's entry first: a process killed between
+			// the two stores leaves r as the first record of a
+			// whole chain (the next update removes it), not an
+			// entry that points outside its chain, which made the
+			// next lookup discard the shard.
 			if (o2r(hashtab[b]) == r)
 				hashtab[b] = r2o(prev);
+			NV_STORE_BARRIER();
+			NV_TEST_KILL_POINT("history-unlink");
+			prev->next = r->next;
 		}
 		nvfree(r2o(r));
 	}
