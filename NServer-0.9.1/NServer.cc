@@ -1079,6 +1079,10 @@ string RServer::issue(const char *command, const char *expresp)
 	int rs;
 	int i = _CurrentServer->retries + 1;
 	int relogin = 0;
+	// An AUTHINFO of a login again in the middle of a session (a 480):
+	// a new connection logs in itself (connect), so after one this
+	// command is done, not sent again (see below).
+	const bool session_login = _authenticating && !_connecting;
 
 	req = "issue " + loggable(command) + "\n";
 	slog.p(Logger::Info) << "RServer::issue: " << req.c_str();
@@ -1201,6 +1205,13 @@ string RServer::issue(const char *command, const char *expresp)
 					throw;
 			}
 		}
+		// The connection broke during a login again (a 480): the new
+		// one logged in when it was made. Sent again there, the
+		// AUTHINFO got 502 from a server that allows one login (as
+		// NewsCache does), and the command that asked for the login
+		// failed although the new connection was fine.
+		if (session_login)
+			return "281 logged in on a new connection";
 	}
 
 	// Check the response code
