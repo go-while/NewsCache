@@ -506,8 +506,24 @@ void NVNewsgroup::setsize(artnum_t f, artnum_t l)
 				lo = chunk_start(hi - MAX_INDEX_SPAN +
 						 OVERVIEW_CHUNK);
 			}
-			if (lo != arrfst || hi != arrlst)
-				resize_index(lo, hi);
+			// The new table may not fit (disk full): the old
+			// index stays as it is (resize_index), the group is
+			// read all the same, and cover_safe passes the
+			// articles on. Not when the file couldn't be mapped
+			// again (mem_p NULL): that goes to the caller.
+			if (lo != arrfst || hi != arrlst) {
+				try {
+					resize_index(lo, hi);
+				}
+				catch(const SystemError & e) {
+					if (!mem_p)
+						throw;
+					slog.p(Logger::Error) << name()
+					    << ": the spool's index can't be "
+					    << "resized, keeping it\n";
+					e.print();
+				}
+			}
 		}
 	}
 	// Record the advertised high in an existing synchronization header.

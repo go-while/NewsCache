@@ -566,3 +566,59 @@ func TestSpoolPostFileSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+// TestIndexResizeDiskFull: the news server's first article number rose
+// (expiry), and the spool can't take the group's smaller index (ulimit -f
+// below the database's size: every new table needs the file to grow).
+// The new table failed with SystemError, nothing caught it, and every
+// command on the group answered 403 while the disk stayed full. Now the
+// old index stays and the group is read as before.
+func TestIndexResizeDiskFull(t *testing.T) {
+	const group, last = "test.dense", int64(20000)
+	e := newEnv(t)
+	e.Store.AddGenerated(group, "", fakeserver.Generator{Low: 1, High: last})
+	c := e.session()
+	if code, line := c.Cmd("GROUP %s", group); code != 211 {
+		t.Fatalf("GROUP: %q", line)
+	}
+	if n := len(xover(t, c, 1, last)); n != int(last) {
+		t.Fatalf("first XOVER: %d records, want %d", n, last)
+	}
+	c.Cmd("QUIT")
+
+	// articles 1 and 2 expired on the news server
+	e.Store = fakeserver.NewStore()
+	e.Store.AddGenerated(group, "", fakeserver.Generator{Low: 3, High: last})
+	upstreamWith(t, e, fakeserver.Options{})
+	time.Sleep(1100 * time.Millisecond) // (GroupTimeout 0: the numbers are due)
+	e.writeConf()
+	o := e.procOpts("-i")
+	o.Ulimit = []string{"-f 1024"} // under the database, over the log
+	p := proc.StartStdio(t, o)
+	c = client.New(t, p.Conn())
+	c.Deadline = 60 * time.Second
+	if _, err := c.ReadGreeting(); err != nil {
+		t.Fatalf("greeting: %v", err)
+	}
+	if code, line := c.Cmd("GROUP %s", group); code != 211 || !strings.HasPrefix(line, fmt.Sprintf("211 %d 3 %d ", last-2, last)) {
+		t.Fatalf("GROUP with the disk full: %q, want 211 %d 3 %d", line, last-2, last)
+	}
+	code, line, err := c.TryCmd("XOVER 3-12")
+	if err != nil || code != 224 {
+		t.Fatalf("XOVER 3-12 with the disk full: %q (%v), want 224", line, err)
+	}
+	got, err := c.TryReadDotLines()
+	if err != nil {
+		t.Fatalf("XOVER 3-12: %v", err)
+	}
+	wantNumbers(t, "XOVER 3-12 with the disk full", xoverNumbers(t, got), 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+	if code, line, err := c.TryCmd("ARTICLE 5"); err != nil || code != 220 {
+		t.Errorf("ARTICLE 5 with the disk full: %q (%v), want 220", line, err)
+	} else {
+		c.TryReadDotLines()
+	}
+	if log := e.logFile(); !strings.Contains(log, "can't be resized, keeping it") {
+		t.Errorf("the index was resized after all (the test didn't fill the disk):\n%s", log)
+	}
+	c.TryCmd("QUIT")
+}
