@@ -2245,6 +2245,20 @@ void RServer::post(MPListEntry * srvr, Article * article)
 					    <<
 					    "illegal response code to <stat <id>> request\n"
 					    << p;
+				} else if (NNTP_ISCODE(p, "502") ||
+					   NNTP_ISCODE(p, "480")) {
+					// An account that may post but not
+					// read (a PostTo server): no way to
+					// ask. The article goes out as one
+					// without a Message-ID would, at
+					// least once; it was queued instead,
+					// and every later try asked again.
+					slog.p(Logger::Notice) << "news server "
+					    << _CurrentServer->hostname
+					    << " refuses STAT (" << resp
+					    << "), posting " << msgid
+					    << " without asking for it\n";
+					have_msgid = false;
 				} else {
 					string c(cmd), e("223|430");
 					reply_unexpected(resp);

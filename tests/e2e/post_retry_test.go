@@ -293,3 +293,31 @@ func TestPostLostReplyNoMessageID(t *testing.T) {
 	}
 	quitSession(t, p, c)
 }
+
+// TestPostStatRefused: the news server lets the account post but not read
+// and refuses STAT (502), as NewsCache itself does for such a login.
+// NewsCache asked with STAT before every POST of an article with a
+// Message-ID (one is made up by default), took the 502 for a failure and
+// queued the article (the client got 240); every updatenews run asked
+// again, and the article never went out. Now it posts without asking.
+func TestPostStatRefused(t *testing.T) {
+	e := newEnv(t)
+	e.Store.AddGroup("test.alpha", "post only")
+	upstreamWith(t, e, fakeserver.Options{Faults: fakeserver.Faults{
+		Override: map[string][]string{"STAT": {"502 permission denied"}}}})
+	c := e.session()
+	const id = "<post.only@client.test>"
+	if code, line := postRetryArticle(t, c, id); code != 240 {
+		t.Errorf("posting to a server that refuses STAT: %q, want 240", line)
+	}
+	c.Cmd("QUIT")
+	if n := len(e.Store.Posted()); n != 1 {
+		t.Errorf("the news server got %d articles, want 1", n)
+	}
+	if n := len(spooledIn(t, e, ".artSpool")); n != 0 {
+		t.Errorf("%d articles queued in the spool, want none (posted)", n)
+	}
+	if n := e.Upstream.Count("STAT"); n != 1 {
+		t.Errorf("%d STATs to the news server, want 1 (no more after the 502)", n)
+	}
+}
