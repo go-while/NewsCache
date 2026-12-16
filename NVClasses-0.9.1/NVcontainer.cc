@@ -1,3 +1,4 @@
+#include"CrashOrder.h"
 #include"NVcontainer.h"
 #include"Error.h"
 
@@ -621,8 +622,17 @@ void NVcontainer::nvfree(nvoff_t p)
 			// Only one block of free memory left
 			if (flhead != cur)
 				corrupt("lost the free block at the end");
-			mem_hdr->freelist = pb->next = fl2o(pb);
+			// The merged block whole, then the header points at
+			// it (CrashOrder.h): a process killed before that
+			// leaks the freed block; the header pointed at it
+			// before its size was set, and the old record's bytes
+			// there made the last free block end short of the
+			// file.
 			pb->size = psz + cur->size;
+			pb->next = fl2o(pb);
+			NV_STORE_BARRIER();
+			NV_TEST_KILL_POINT("free-tail-merge");
+			mem_hdr->freelist = fl2o(pb);
 		} else {
 			pb->next = cur->next;
 			pb->size = psz + cur->size;

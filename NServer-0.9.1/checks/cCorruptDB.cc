@@ -835,6 +835,53 @@ static void bytes_free_wrapped(const string & dir)
 	unlink(fn.c_str());
 }
 
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+// A process killed in nvfree while it merges the freed block into the
+// only free block, the last one: the header pointed at the freed block
+// before its size was written, so the free list's last block took the
+// old record's bytes as its size and ended short of the file. Now the
+// header points at it only when it is whole.
+static void killed_while_freeing(const string & dir)
+{
+	string fn = dir + "/freetail.db";
+	const char *d;
+	size_t sz;
+	{
+		NVArray a(fn.c_str());
+		a.setsize(0, 9);
+		a.set(1, "one", 4);
+		a.set(2, "two", 4);	// the last block before the free one
+	}
+	pid_t child = fork();
+	if (child == 0) {
+		setenv("NEWSCACHE_TEST_KILL_AT", "free-tail-merge", 1);
+		NVArray b(fn.c_str());
+		b.del(2);
+		_exit(0);	// the kill point wasn't reached
+	}
+	int st = 0;
+	CHECK(child > 0 && waitpid(child, &st, 0) == child);
+	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 137);
+	// the last free block still ends at the end of the file
+	unsigned long hdr[5], fl[2];
+	struct stat sb;
+	int fd = open(fn.c_str(), O_RDONLY);
+	CHECK(fd >= 0 && pread(fd, hdr, sizeof(hdr), 8) == (ssize_t) sizeof(hdr));
+	CHECK(fstat(fd, &sb) == 0);
+	CHECK(pread(fd, fl, sizeof(fl), hdr[2]) == (ssize_t) sizeof(fl));
+	close(fd);
+	CHECK(hdr[0] == (unsigned long) sb.st_size);
+	CHECK(hdr[2] + fl[1] == hdr[0]);
+	{
+		NVArray a(fn.c_str());
+		a.get(1, &d, &sz);
+		CHECK(d && strcmp(d, "one") == 0);
+	}
+	CHECK(!exists(fn + ".bad"));
+	unlink(fn.c_str());
+}
+#endif
+
 // 7. Back to the caller's outer lock: the file grew under the inner one
 // (through a second object of this process), and the outer remap fails.
 // The outer lock must not stay held with no mapping.
@@ -963,6 +1010,9 @@ int main(int argc, char *argv[])
 		longer_file(dir);
 		longer_file_accounting(dir);
 		bytes_free_wrapped(dir);
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+		killed_while_freeing(dir);
+#endif
 	}
 	for (int r = 0; r < 20 && failures == 0; r++)
 		race(dir, r);
