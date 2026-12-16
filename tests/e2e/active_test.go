@@ -669,6 +669,77 @@ func TestActivePostFlagAfterConnect(t *testing.T) {
 	}
 }
 
+// TestActivePostFlagAfterLogin: a news server whose greeting says 201
+// (no posting for the host) and whose account may post after the login,
+// with User and Password set. The greeting decided, so with setpostflag
+// (the default) its groups were all stored read-only ('n'), and a reader
+// hid posting. Now CAPABILITIES after the login decides: POST listed
+// gives the list's 'y', none gives 'n' also after a 200 greeting; a
+// server without CAPABILITIES (500) keeps the greeting's word.
+func TestActivePostFlagAfterLogin(t *testing.T) {
+	const no, yes = "201 fake ready, no posting", "200 fake ready"
+	for _, tc := range []struct {
+		name     string
+		greeting string
+		caps     []string // after the login; nil: 500
+		want     string
+	}{
+		{"201, login allows posting", no, []string{"101 caps", "VERSION 2", "READER", "POST", "."}, "y"},
+		{"200, login takes posting away", yes, []string{"101 caps", "VERSION 2", "READER", "."}, "n"},
+		{"201, no CAPABILITIES", no, nil, "n"},
+		{"200, no CAPABILITIES", yes, nil, "y"},
+	} {
+		for _, via := range []string{"session", "updatenews -a"} {
+			t.Run(tc.name+", "+via, func(t *testing.T) {
+				e := newEnv(t)
+				e.Extra = "Timeouts 3600 3600"
+				e.ServerLines = "    User tester\n    Password secret"
+				upstreamWith(t, e, fakeserver.Options{NoGreeting: true,
+					Handler: postFlagLoginHandler(tc.greeting, tc.caps)})
+				flags := postFlagList(t, e, via)
+				if len(flags) != 1 || flags["test.alpha"] != tc.want {
+					t.Errorf("LIST ACTIVE flags %v, want test.alpha %s", flags, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// postFlagLoginHandler: greeting, then MODE READER with the greeting's
+// code, AUTHINFO for tester/secret, and caps for CAPABILITIES after the
+// login (nil: 500); test.alpha's flag in LIST ACTIVE is 'y'.
+func postFlagLoginHandler(greeting string, caps []string) func(*fakeserver.Conn) {
+	return func(c *fakeserver.Conn) {
+		c.WriteLines(greeting)
+		for {
+			line, err := c.ReadLine()
+			if err != nil {
+				return
+			}
+			low := strings.ToLower(line)
+			switch {
+			case low == "mode reader":
+				c.WriteLines(greeting[:4] + "reader")
+			case low == "authinfo user tester":
+				c.WriteLines("381 password required")
+			case low == "authinfo pass secret":
+				c.WriteLines("281 authentication accepted")
+			case low == "capabilities" && caps != nil:
+				c.WriteLines(caps...)
+			case low == "list overview.fmt":
+				c.WriteLines("215 order", "Subject:", "From:", "Date:", "Message-ID:", "References:", ":bytes", ":lines", ".")
+			case isListActive(line):
+				c.WriteLines("215 list", "test.alpha 3 1 y", ".")
+			case low == "quit":
+				c.WriteLines("205 bye")
+				return
+			default:
+				c.WriteLines("500 what")
+			}
+		}
+	}
+}
+
 // TestActiveListKeepsNewerGroupNumbers: a LIST ACTIVE that is still being
 // read when another session's GROUP stores newer numbers doesn't put the
 // list's older ones back. It did: the group's last number went back for

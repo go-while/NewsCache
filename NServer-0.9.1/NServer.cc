@@ -612,10 +612,12 @@ void RServer::connect()
 		}
 #endif
 
+		bool logged_in = false;
 		if (_CurrentServer->user[0]) {
 			authenticate();
 			RSERVER_CONNECT_CHECK_CONNECTION
 			    ("Cannot read data from %s:%s");
+			logged_in = true;
 		}
 
 		if (mode_reader_after_login) {
@@ -641,8 +643,75 @@ void RServer::connect()
 				mode_reader_refused(_CurrentServer, resp);
 			}
 		}
+		// After a login the greeting's 200/201 (and MODE READER's,
+		// when it came before the login) may be out of date: the
+		// account may post where the host may not, or the other way
+		// round. CAPABILITIES lists POST when posting is allowed now
+		// (RFC 3977 5.2, 6.3.1); a server without it keeps the greeting's
+		// word. (The groups of a server that grants posting at login
+		// were all stored read-only, with setpostflag.)
+		if (logged_in) {
+			resp = issue("capabilities\r\n", NULL);
+			RSERVER_CONNECT_CHECK_CLOSED("CAPABILITIES", true);
+			if (NNTP_ISCODE(resp.c_str(), "101")) {
+				bool post = false;
+				ReplyBudget budget(OVERVIEW_FMT_ROWS, OVERVIEW_FMT_BYTES,
+						   OVERVIEW_FMT_SECONDS);
+				try {
+					ReplyReadGuard reply(*_pServerStream, OVERVIEW_FMT_SECONDS);
+					string line;
+					for (;;) {
+						size_t wire_bytes = 0;
+						nlreadline(*_pServerStream, line, 1,
+							   NNTP_MAXLINE, &wire_bytes);
+						if (budget.expired())
+							throw ReplyLimitError(budget);
+						if (!_pServerStream->good() &&
+						    _pServerStream->reply_expired())
+							throw ReplyLimitError(budget, true);
+						// (cut off: the check below connects
+						// again, as for LIST OVERVIEW.FMT)
+						if (!_pServerStream->good())
+							break;
+						if (line == ".\r\n") {
+							if (!budget.finish(wire_bytes))
+								throw ReplyLimitError(budget);
+							break;
+						}
+						if (!budget.add(wire_bytes))
+							throw ReplyLimitError(budget);
+						if (strncasecmp(line.c_str(), "POST", 4) == 0 &&
+						    strchr(" \t\r\n", line[4]))
+							post = true;
+					}
+					reply.finish();
+				} catch(const ReplyLimitError &e) {
+					slog.p(Logger::Error) << _CurrentServer->hostname
+					    << ": CAPABILITIES: " << e._errtext << "\n";
+					reply_unread();
+					throw;
+				} catch(...) {
+					reply_unread();
+					throw;
+				}
+				RSERVER_CONNECT_CHECK_CONNECTION
+				    ("Cannot read data from %s:%s");
+				grt = post ? "200" : "201";
+			} else if (resp[0] >= '1' && resp[0] <= '3') {
+				// (another positive reply may come with a
+				// block: that closes the connection, as for
+				// MODE READER)
+				reply_unexpected(resp);
+				RSERVER_CONNECT_CHECK_CONNECTION
+				    ("Cannot read data from %s:%s");
+			}
+		}
+		// (per connection: CAPABILITIES may say otherwise on the
+		// next one, and posting isn't an option of the server's entry)
 		if (grt[2] == '1') {
 			_CurrentServer->nntpflags &= ~MPListEntry::F_POST;
+		} else {
+			_CurrentServer->nntpflags |= MPListEntry::F_POST;
 		}
 
 		// COMPRESS DEFLATE (RFC 8054) last of the set-up commands
@@ -1402,8 +1471,9 @@ ActiveDB *RServer::active(bool)
 				continue;
 
 			connect();
-			// After connect(): a 201 greeting (or MODE READER
-			// reply) clears F_POST there. Decided before it, a
+			// After connect(): it sets F_POST from the greeting,
+			// the MODE READER reply or, after a login,
+			// CAPABILITIES. Decided before it, a
 			// fresh process (updatenews -a, a session's first
 			// list) stored the list's 'y' for a read-only server.
 			flags =
