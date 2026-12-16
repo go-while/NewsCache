@@ -14,6 +14,7 @@
 
 #include"Logger.h"
 #include"Error.h"
+#include"CrashOrder.h"
 #include"NVNewsgroup.h"
 #include"History.h"
 #include"sockstream.h"
@@ -285,8 +286,14 @@ void NVNewsgroup::freerange(unsigned long f, unsigned long l)
 				artfile(fn, sizeof(fn), i);
 				unlink(fn);
 			}
-			nvfree(*slot);
+			// out of the index first, then freed: a process
+			// killed in between leaks the block, not an index
+			// entry pointing at a freed one
+			nvoff_t o = *slot;
 			*slot = 0;
+			NV_STORE_BARRIER();
+			NV_TEST_KILL_POINT("record-free");
+			nvfree(o);
 		}
 		if (i == l)
 			break;
@@ -797,22 +804,29 @@ void NVNewsgroup::setarticle(Article * art)
 		if (art->length() <= 15360) {
 			// Article smaller/equal 15k => Store article in NewsgroupDB
 			// (the new block first: without space the old record
-			// stays as it is)
+			// stays as it is). The record is written whole before
+			// the index points at it, and the old one freed after
+			// (CrashOrder.h): a process killed in between leaves
+			// one of the two records in the index, at worst a
+			// leaked block; the index pointed at a freed or
+			// half-written block, and the next reader moved the
+			// group's database aside.
 			nvoff_t x, old = data ? arrtab[i] : 0;
 			szdata = art->length() + 1 + sizeof(char);
 			x = nvalloc(szdata + sizeof(unsigned long));
-			if (old)
-				nvfree(old);
-			arrtab[i] = x;
 			data = mem_p + x;
 			*((unsigned long *) data) = szdata;
 			data += sizeof(unsigned long);
 			*data = article;
-//       VERB(sprintf(buf,"NVN::setarticle: Before memcpy arrtab=%p data=%p\n",arrtab,data);
-//         slog.p(Logger::Debug) << buf);
-			ASSERT2(testdb());
 			memcpy(data + sizeof(char), art->c_str(),
 			       art->length() + 1);
+			NV_STORE_BARRIER();
+			arrtab[i] = x;
+			NV_STORE_BARRIER();
+			NV_TEST_KILL_POINT("record-replace");
+			if (old)
+				nvfree(old);
+			ASSERT2(testdb());
 		} else if (art->length() > 15360) {
 			// Article bigger 15k => Store externally
 			// (a stored article's record goes after the new
@@ -830,13 +844,15 @@ void NVNewsgroup::setarticle(Article * art)
 				szdata = over.length() + 1 + sizeof(char);
 				x = nvalloc(szdata +
 					    sizeof(unsigned long));
-				arrtab[i] = x;
 				data = mem_p + x;
 				*((unsigned long *) (data)) = szdata;
 				data += sizeof(unsigned long);
 				memcpy(data + sizeof(char), over.c_str(),
 				       over.length() + 1);
 				*data = overview;
+				NV_STORE_BARRIER();	// (whole, then indexed)
+				arrtab[i] = x;
+				NV_STORE_BARRIER();
 			}
 			if (old)
 				nvfree(old);
@@ -1007,13 +1023,14 @@ void NVNewsgroup::setover(const string & over)
 			szdata = over.length() + 1 + sizeof(char);
 			nvoff_t x =
 			    nvalloc(szdata + sizeof(unsigned long));
-			arrtab[i] = x;
 			data = mem_p + x;
 			*((unsigned long *) (data)) = szdata;
 			data += sizeof(unsigned long);
 			memcpy(data + sizeof(char), over.c_str(),
 			       over.length() + 1);
 			*data = overview;
+			NV_STORE_BARRIER();	// (whole, then indexed)
+			arrtab[i] = x;
 			if (History::enabled()) {
 				std::string id =
 				    _OverviewFormat->getfield(over.c_str(),

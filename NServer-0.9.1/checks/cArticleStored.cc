@@ -597,6 +597,67 @@ static void note_older_then_free(const string &dir, OverviewFmt &fmt)
 	CHECK(v.size() == 1 && v[0].group == "test.note" && v[0].nbr == 2);
 }
 
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+// A process killed while it replaces an article's record, or frees one,
+// must leave the group's database readable: the index pointed at a freed
+// block for a moment, and a process killed then left it so; the next
+// reader found the damage and moved the whole database aside (every
+// cached article of the group gone).
+static void killed_at(const string &dir, OverviewFmt &fmt, const char *point,
+		      const char *group, bool replace)
+{
+	const char *text1 = "From: from@x\r\nSubject: one\r\nMessage-ID: <k1@x>\r\n"
+	    "\r\nfirst body\r\n";
+	const char *text2 = "From: from@x\r\nSubject: two\r\nMessage-ID: <k2@x>\r\n"
+	    "\r\nsecond body\r\n";
+	{
+		StoredGroup g(&fmt, dir.c_str(), group);
+		g.setsize(1, 3);
+		g.grow(1, 3);
+		Article a1(1), a2(2);
+		a1.settext(text1);
+		a2.settext(text2);
+		g.setarticle(&a1);
+		g.setarticle(&a2);
+	}
+	pid_t child = fork();
+	if (child == 0) {
+		setenv("NEWSCACHE_TEST_KILL_AT", point, 1);
+		StoredGroup g(&fmt, dir.c_str(), group);
+		if (replace) {
+			Article again(1);
+			again.settext("From: from@x\r\nSubject: one\r\n"
+				      "Message-ID: <k1@x>\r\n\r\nfirst body, "
+				      "stored again with more text\r\n");
+			g.setarticle(&again);
+		} else {
+			g.free_one(1);
+		}
+		_exit(0);	// the kill point wasn't reached
+	}
+	int st = 0;
+	CHECK(child > 0 && waitpid(child, &st, 0) == child);
+	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 137);
+	StoredGroup g(&fmt, dir.c_str(), group);
+	Article *a = g.getarticle(2);
+	CHECK(a != NULL);
+	if (a) {
+		CHECK(a->GetText().find("second body") != string::npos);
+		g.freearticle(a);
+	}
+	a = g.getarticle(1);
+	if (replace) {
+		CHECK(a != NULL);	// the old record or the new one, whole
+		if (a)
+			CHECK(a->GetText().find("first body") != string::npos);
+	} else {
+		CHECK(a == NULL);	// out of the index (its block leaked)
+	}
+	if (a)
+		g.freearticle(a);
+}
+#endif
+
 // A CR that isn't the start of a CR LF.
 static bool lone_cr(const string & s)
 {
@@ -657,6 +718,10 @@ int main(void)
 	offline_shrink_then_restore(dir, fmt);
 	chunk_retry_pause(dir, fmt);
 	note_older_then_free(dir, fmt);
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+	killed_at(dir, fmt, "record-replace", "test.killreplace", true);
+	killed_at(dir, fmt, "record-free", "test.killfree", false);
+#endif
 
 	if (failures) {
 		cerr << failures << " checks failed\n";
