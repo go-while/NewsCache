@@ -149,6 +149,48 @@ static void stale_prune(const string &dir, bool change_number, bool recreate)
 }
 #endif
 
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+// A process killed while it unlinks the last record of a bucket's chain
+// (an update of the oldest message-ID there) must leave the shard
+// usable: the next lookup found the bucket's entry pointing at a record
+// outside the chain and moved the whole shard aside.
+static void killed_in_unlink(const string & hist)
+{
+	unsigned char dg[16];
+	int sh, b, sh2, b2;
+	string id1 = "<kill.unlink.0@check>", id2;
+	History::route(id1.c_str(), dg, &sh, &b);
+	for (int i = 1; id2.empty(); i++) {
+		char buf[64];
+		snprintf(buf, sizeof(buf), "<kill.unlink.%d@check>", i);
+		History::route(buf, dg, &sh2, &b2);
+		if (sh2 == sh && b2 == b)
+			id2 = buf;
+	}
+	char bad[32];
+	snprintf(bad, sizeof(bad), "/%x.bad", sh);
+	bool had_bad = exists(hist + bad);
+	History::add(id1.c_str(), "g.kill", 1);	// the oldest: the chain's last
+	History::add(id2.c_str(), "g.kill", 2);
+	pid_t child = fork();
+	if (child == 0) {
+		setenv("NEWSCACHE_TEST_KILL_AT", "history-unlink", 1);
+		History::add(id1.c_str(), "g.kill", 3);
+		_exit(0);	// the kill point wasn't reached
+	}
+	int st = 0;
+	CHECK(child > 0 && waitpid(child, &st, 0) == child);
+	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 137);
+	CHECK(locs(id2.c_str()) == "g.kill:2");
+	CHECK(locs(id1.c_str()) == "g.kill:1");
+	CHECK(exists(hist + bad) == had_bad);
+	// the next update of id1 removes the record the kill left
+	History::add(id1.c_str(), "g.kill", 4);
+	CHECK(locs(id1.c_str()) == "g.kill:4");
+	CHECK(locs(id2.c_str()) == "g.kill:2");
+}
+#endif
+
 static bool lookup_path_fits(const char *dir)
 {
 	return strlen(dir) < MAXPATHLEN - sizeof("/.history/0") + 1;
@@ -742,6 +784,9 @@ int main(int argc, char **argv)
 	stale_prune(dir, true, false);
 	stale_prune(dir, false, true);
 	stale_prune(dir, false, false);
+#endif
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+	killed_in_unlink(hist);
 #endif
 	fill_big_shard();
 	prune_with_concurrent_change(hist, false);
