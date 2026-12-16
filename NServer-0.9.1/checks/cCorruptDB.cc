@@ -882,6 +882,61 @@ static void killed_while_freeing(const string & dir)
 }
 #endif
 
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+// A process killed while it grows the file, between the header's new
+// size and the last free block's: the block grew first, so a process
+// that still mapped the old size found it reaching past the file at its
+// next allocation and moved the database aside. Now the header goes
+// first; the next resize ends the block at the end of the file again.
+static void killed_while_growing(const string & dir)
+{
+	string fn = dir + "/grow.db";
+	const char *d;
+	size_t sz;
+	NVArray a(fn.c_str());
+	a.setsize(0, 9);
+	a.set(1, "one", 4);
+	pid_t child = fork();
+	if (child == 0) {
+		setenv("NEWSCACHE_TEST_KILL_AT", "container-grow", 1);
+		NVArray b(fn.c_str());
+		string big(200000, 'b');
+		b.set(2, big.data(), big.size());
+		_exit(0);	// the kill point wasn't reached
+	}
+	int st = 0;
+	CHECK(child > 0 && waitpid(child, &st, 0) == child);
+	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 137);
+	try {
+		a.set(3, "three", 6);	// this process still maps the old size
+		a.get(1, &d, &sz);
+		CHECK(d && strcmp(d, "one") == 0);
+		a.get(3, &d, &sz);
+		CHECK(d && strcmp(d, "three") == 0);
+		string big(300000, 'c');
+		a.set(4, big.data(), big.size());
+		a.get(4, &d, &sz);
+		CHECK(d && sz == big.size());
+	}
+	catch(...) {
+		cerr << "killed_while_growing: the database failed\n";
+		failures++;
+	}
+	CHECK(!exists(fn + ".bad"));
+	// the last free block ends at the end of the file again
+	unsigned long hdr[5], fl[2];
+	struct stat sb;
+	int fd = open(fn.c_str(), O_RDONLY);
+	CHECK(fd >= 0 && pread(fd, hdr, sizeof(hdr), 8) == (ssize_t) sizeof(hdr));
+	CHECK(fstat(fd, &sb) == 0);
+	CHECK(pread(fd, fl, sizeof(fl), hdr[2]) == (ssize_t) sizeof(fl));
+	close(fd);
+	CHECK(hdr[0] == (unsigned long) sb.st_size);
+	CHECK(hdr[2] + fl[1] == hdr[0]);
+	unlink(fn.c_str());
+}
+#endif
+
 // 7. Back to the caller's outer lock: the file grew under the inner one
 // (through a second object of this process), and the outer remap fails.
 // The outer lock must not stay held with no mapping.
@@ -1012,6 +1067,9 @@ int main(int argc, char *argv[])
 		bytes_free_wrapped(dir);
 #ifdef NEWSCACHE_TEST_KILL_POINTS
 		killed_while_freeing(dir);
+#endif
+#ifdef NEWSCACHE_TEST_KILL_POINTS
+		killed_while_growing(dir);
 #endif
 	}
 	for (int r = 0; r < 20 && failures == 0; r++)
