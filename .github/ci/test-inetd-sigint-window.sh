@@ -42,9 +42,10 @@ if ! strings src/newscacheclean | grep -qF 'NEWSCACHE_TEST_CLEAN_READY_FD'; then
 	echo "test build of newscacheclean lacks its test hook (CPPFLAGS lost?)" >&2
 	exit 1
 fi
-make -C NServer-0.9.1/checks cArticleStored cHistory
+make -C NServer-0.9.1/checks cArticleStored cHistory cCorruptDB
 NServer-0.9.1/checks/cArticleStored
 NServer-0.9.1/checks/cHistory
+NServer-0.9.1/checks/cCorruptDB
 cd tests/e2e
 NEWSCACHE_BIN="$build/src/newscache" NEWSCACHE_INETD_SIGINT_WINDOW_TEST=1 \
 	NEWSCACHE_SIGNAL_WINDOW_TEST=1 NEWSCACHE_CLEAN_RACE_TEST=1 \
