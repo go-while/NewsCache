@@ -2220,8 +2220,9 @@ void RServer::post(MPListEntry * srvr, Article * article)
 		// article was refused (postspooled moved it to .badArticles).
 		// A STAT that fails (no reply, an unexpected one) says nothing
 		// about the article: the error goes to the caller, which
-		// queues it in the spool. Without a Message-ID there is no way
-		// to ask, and the article is sent again (at least once).
+		// queues it in the spool. Without a Message-ID, or from a
+		// server that refuses STAT (502, 480), there is no way to
+		// ask, and the article is sent again (at least once).
 		if (have_msgid) {
 			// not a fixed buffer, see RServer::article(id)
 			cmd = "stat " + msgid + "\r\n";
