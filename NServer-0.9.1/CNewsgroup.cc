@@ -241,8 +241,16 @@ void CNewsgroup::setsize(artnum_t f, artnum_t l)
 		l = ARTNUM_LIMIT;
 	GroupLock guard(*this, NVcontainer::ExclLock);
 	NVNewsgroup::setsize(f, l);
-	if (l != knownlast())
-		setknownlast(l);
+	if (l != knownlast()) {
+		try {
+			setknownlast(l);	// (an index without header: resizes)
+		}
+		catch(const SystemError & e) {
+			slog.p(Logger::Error) << name() << ": the spool's index "
+			    << "can't be resized, keeping it\n";
+			e.print();
+		}
+	}
 }
 
 /*
