@@ -330,7 +330,10 @@ size_t NVcontainer::resize(size_t nsz)
 	int e = 0;
 	if (ftruncate(mem_fd, nsz) < 0)
 		e = errno;
-	else if ((e = reserve(mem_fd, mem_sz, nsz)) != 0) {
+	else if ((e = reserve(mem_fd, mem_hdr->size, nsz)) != 0) {
+		// (from the header's size: after a process killed between
+		// its ftruncate and its reserve, the file is longer than the
+		// header says, and that part has no blocks yet)
 		// no space: back to the old size (the header still says it)
 		if (ftruncate(mem_fd, mem_sz) < 0) {
 			// the size check of the next open() catches it
@@ -349,17 +352,20 @@ size_t NVcontainer::resize(size_t nsz)
 		throw SystemError(sb.rdbuf()->str(), e, ERROR_LOCATION);
 	}
 	// The last free block ends where the header says the database
-	// ends, so it grows by what the header's size grows. That is mem_sz
-	// unless a process was killed after its ftruncate and before it
-	// wrote the header: the file is then longer than the header says
-	// (make_current accepts it, and checks hdr->size <= mem_sz), and
-	// growing the block from mem_sz would leave it ending short of the
-	// new end of the file by the difference, a hole nvalloc never
-	// uses.
+	// ends. The file may be longer than the header says (a process
+	// killed after its ftruncate; make_current accepts it). The header
+	// first, then the block's end from its offset (CrashOrder.h): a
+	// process killed in between leaves the block ending short of the
+	// file, which the next resize sets right; the block grown first
+	// reached past the header's size, and every process that still
+	// mapped the old size (is_current) moved the database aside at its
+	// next allocation.
 	size_t grown = nsz - mem_hdr->size;
-	mem_hdr->bytes_free += grown;
-	flhead->size += grown;
 	mem_hdr->size = nsz;
+	NV_STORE_BARRIER();
+	NV_TEST_KILL_POINT("container-grow");
+	flhead->size = nsz - fl2o(flhead);
+	mem_hdr->bytes_free += grown;
 	try {
 		make_current();
 	}
