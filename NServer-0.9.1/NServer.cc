@@ -647,7 +647,7 @@ void RServer::connect()
 		// when it came before the login) may be out of date: the
 		// account may post where the host may not, or the other way
 		// round. CAPABILITIES lists POST when posting is allowed now
-		// (RFC 3977 5.2.2); a server without it keeps the greeting's
+		// (RFC 3977 5.2, 6.3.1); a server without it keeps the greeting's
 		// word. (The groups of a server that grants posting at login
 		// were all stored read-only, with setpostflag.)
 		if (logged_in) {
@@ -669,9 +669,10 @@ void RServer::connect()
 						if (!_pServerStream->good() &&
 						    _pServerStream->reply_expired())
 							throw ReplyLimitError(budget, true);
+						// (cut off: the check below connects
+						// again, as for LIST OVERVIEW.FMT)
 						if (!_pServerStream->good())
-							throw SystemError("error while reading from server",
-									  errno, ERROR_LOCATION);
+							break;
 						if (line == ".\r\n") {
 							if (!budget.finish(wire_bytes))
 								throw ReplyLimitError(budget);
@@ -705,8 +706,12 @@ void RServer::connect()
 				    ("Cannot read data from %s:%s");
 			}
 		}
+		// (per connection: CAPABILITIES may say otherwise on the
+		// next one, and posting isn't an option of the server's entry)
 		if (grt[2] == '1') {
 			_CurrentServer->nntpflags &= ~MPListEntry::F_POST;
+		} else {
+			_CurrentServer->nntpflags |= MPListEntry::F_POST;
 		}
 
 		// COMPRESS DEFLATE (RFC 8054) last of the set-up commands
@@ -1455,8 +1460,9 @@ ActiveDB *RServer::active(bool)
 				continue;
 
 			connect();
-			// After connect(): a 201 greeting (or MODE READER
-			// reply) clears F_POST there. Decided before it, a
+			// After connect(): it sets F_POST from the greeting,
+			// the MODE READER reply or, after a login,
+			// CAPABILITIES. Decided before it, a
 			// fresh process (updatenews -a, a session's first
 			// list) stored the list's 'y' for a read-only server.
 			flags =
