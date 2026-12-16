@@ -876,6 +876,74 @@ func TestUpstreamLoginExpired(t *testing.T) {
 	}
 }
 
+// TestUpstreamLoginAgainClosed: the news server asks for the login again
+// (480 to a GROUP) and closes the connection when NewsCache sends its
+// AUTHINFO USER. NewsCache connects again, and connect() logs in; then it
+// sent the AUTHINFO USER once more on the logged-in connection, got 502
+// (a server that allows one login, as NewsCache does), and the GROUP
+// failed (403) although the new connection was fine. Now the new
+// connection's login counts: the GROUP is sent again and gets 211.
+func TestUpstreamLoginAgainClosed(t *testing.T) {
+	e := newEnv(t)
+	e.ServerLines = "    User tester\n    Password secret\n    Retries 2"
+	var asked atomic.Bool
+	upstreamWith(t, e, fakeserver.Options{NoGreeting: true, Handler: func(c *fakeserver.Conn) {
+		c.WriteLines("200 fake ready")
+		authed := false
+		for {
+			line, err := c.ReadLine()
+			if err != nil {
+				return
+			}
+			low := strings.ToLower(line)
+			switch {
+			case low == "mode reader":
+				c.WriteLines("200 reader")
+			case low == "authinfo user tester":
+				if asked.Load() && c.ID() == 1 {
+					return // closed during the login again
+				}
+				if authed {
+					c.WriteLines("502 already authenticated")
+					continue
+				}
+				c.WriteLines("381 password required")
+			case low == "authinfo pass secret":
+				authed = true
+				c.WriteLines("281 authentication accepted")
+			case low == "list overview.fmt":
+				c.WriteLines("215 order", "Subject:", "From:", "Date:", "Message-ID:", "References:", ":bytes", ":lines", ".")
+			case low == "group test.alpha":
+				c.WriteLines("211 1 1 1 test.alpha")
+			case low == "group test.beta":
+				if asked.CompareAndSwap(false, true) {
+					authed = false // the login timed out
+					c.WriteLines("480 authentication required")
+					continue
+				}
+				c.WriteLines("211 1 1 1 test.beta")
+			case low == "quit":
+				c.WriteLines("205 bye")
+				return
+			default:
+				c.WriteLines("500 what")
+			}
+		}
+	}})
+	c := e.session()
+	c.Deadline = 30 * time.Second
+	if code, line := c.Cmd("GROUP test.alpha"); code != 211 {
+		t.Fatalf("GROUP test.alpha: %q", line)
+	}
+	if code, line := c.Cmd("GROUP test.beta"); code != 211 {
+		t.Errorf("GROUP test.beta with the connection closed during the login again: %q, want 211", line)
+	}
+	if n := e.Upstream.Accepted(); n != 2 {
+		t.Errorf("%d connections to the news server, want 2", n)
+	}
+	c.Cmd("QUIT")
+}
+
 // TestUpstreamStalledArticle: an upstream that stops answering in the
 // middle of a session (here: no reply to ARTICLE) is given up after the
 // server's ReadTimeout. There was no read timeout at all: the session
