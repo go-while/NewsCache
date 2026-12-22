@@ -756,6 +756,60 @@ func TestHistorySpoolSize(t *testing.T) {
 	})
 }
 
+// TestMessageIDReadableOverviewOnly: a crosspost with an odd Newsgroups
+// header, of which the spool has the overview record in a group the client
+// may read and the body only in one it may not read. The read right was
+// taken from the group with the body: 502, although ARTICLE by number in
+// the readable group works. Without the readable group it stays refused.
+func TestMessageIDReadableOverviewOnly(t *testing.T) {
+	e := historyEnv(t)
+	const id = "<odd.crosspost@upstream.test>"
+	for _, g := range []string{"test.alpha", "test.secret"} {
+		e.Store.AddGroup(g, g)
+		e.Store.AddArticle(g, fakeserver.Article{
+			Number:    1,
+			MessageID: id,
+			Headers: []string{"From: poster@upstream.test", "Subject: odd crosspost", "Message-ID: " + id,
+				"Newsgroups: test.alpha,\x07test.secret\x07"},
+			Body: []string{"body of the crosspost"},
+		})
+	}
+	c := e.session()
+	c.Cmd("GROUP test.secret")
+	if code, line := c.Cmd("ARTICLE 1"); code != 220 {
+		t.Fatalf("ARTICLE 1 in test.secret: %q", line)
+	}
+	c.ReadDotLines()
+	c.Cmd("GROUP test.alpha")
+	wantNumbers(t, "XOVER 1-1 in test.alpha", xover(t, c, 1, 1), 1)
+	c.Cmd("QUIT")
+	for _, tc := range []struct {
+		read string
+		code int
+	}{{"test.alpha", 220}, {"test.other", 502}} {
+		e.AccessList = `AccessList {
+  Client stdin {
+    allow read
+    List *
+    Read ` + tc.read + `
+    Authentication none
+  }
+  Default {
+    allow none
+  }
+}`
+		c := e.session()
+		code, line := c.Cmd("ARTICLE %s", id)
+		if code != tc.code {
+			t.Errorf("Read %s: ARTICLE %s: %q, want %d", tc.read, id, line, tc.code)
+		}
+		if code == 220 {
+			c.ReadDotLines()
+		}
+		c.Cmd("QUIT")
+	}
+}
+
 // TestMessageIDOddNewsgroupsHeader: an article in the spool under a group
 // the client may read is served by message-ID even when its Newsgroups
 // header can't give the right: a control byte in it, as on a real

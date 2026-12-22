@@ -1441,7 +1441,8 @@ static Newsgroup *open_group(ClientData * clt, const string & group,
  * article are dropped from the history; a location that couldn't be read
  * (an exception: no file descriptor, lock timeout) stays. Returns 0 if the
  * spool has none. With body, a location that holds the article itself
- * wins over one with only the overview record.
+ * wins over one with only the overview record. *readable (if given): the
+ * client may read a group that has the article, not only the one returned.
  */
 // Orders history locations: the client's current group, then groups the
 // client may read, then the others.
@@ -1461,7 +1462,8 @@ struct LocationOrder {
 };
 
 static int spool_locate(ClientData * clt, const char *id, string & group,
-			artnum_t & nbr, string & over, bool body = false)
+			artnum_t & nbr, string & over, bool body = false,
+			bool * readable = NULL)
 {
 	vector < History::Location > locs;
 	if (History::lookup(id, locs) <= 0)
@@ -1486,6 +1488,10 @@ static int spool_locate(ClientData * clt, const char *id, string & group,
 		}
 		if (own && g)
 			clt->srvr->freegroup(g);
+		// (these come first, see LocationOrder)
+		if (found && readable && clt->access_entry->read.
+		    matches(locs[i].group.c_str()) > 0)
+			*readable = true;
 		if (found && (whole || !held)) {
 			group = locs[i].group;
 			nbr = locs[i].nbr;
@@ -1504,15 +1510,17 @@ static int spool_locate(ClientData * clt, const char *id, string & group,
  * overview record, it is fetched by number from the news server and
  * stored, so an article crossposted to several groups is fetched once.
  * Returns 0 if the spool doesn't have it (or the fetch failed). On
- * success *readable tells whether the group it was found in is one the
- * client may read.
+ * success *readable tells whether the client may read a group it was found
+ * in. (Of the group with the body alone, a crosspost whose body only
+ * another group had was refused.)
  */
 static int spool_article(ClientData * clt, const char *id, Article & a,
 			 bool * readable)
 {
 	string group, over;
 	artnum_t nbr;
-	if (!spool_locate(clt, id, group, nbr, over, true))
+	bool may_read = false;
+	if (!spool_locate(clt, id, group, nbr, over, true, &may_read))
 		return 0;
 	Newsgroup *g = NULL;
 	bool own = false;
@@ -1533,8 +1541,7 @@ static int spool_article(ClientData * clt, const char *id, Article & a,
 			ok = p->getfield("Message-ID:") == id;
 			if (ok) {	// (no operator=: _ctext points into _text)
 				a.settext(p->GetText());
-				*readable = clt->access_entry->read.
-				    matches(group.c_str()) > 0;
+				*readable = may_read;
 			}
 		}
 	}
