@@ -1315,6 +1315,9 @@ func TestUpstreamReconnectOtherCommand(t *testing.T) {
 	} {
 		t.Run(tc.cmd, func(t *testing.T) {
 			e := newEnv(t)
+			// (0: when a second passes, ARTICLE 2 asks for the group's
+			// numbers first, and its answer is 412, not 423)
+			e.GroupTimeout = 3600
 			e.addArticles("test.beta", 2)
 			before := fakeserver.NewStore()
 			before.AddGroup("test.alpha", "gone on the second connection")
