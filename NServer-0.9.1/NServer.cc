@@ -1080,8 +1080,7 @@ void RServer::readarticle(Article * art)
 		    << " sent an article larger than MaxArticleSize ("
 		    << _MaxArticleSize << " bytes), closing the connection\n";
 		disconnect();
-		throw SystemError("article larger than MaxArticleSize", -1,
-				  ERROR_LOCATION);
+		throw ArticleTooLargeError(ERROR_LOCATION);
 	}
 	if (!_pServerStream->good()) {
 		// (or the program stops: then it isn't the server's doing)
