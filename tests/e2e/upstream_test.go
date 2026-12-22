@@ -1300,6 +1300,78 @@ func TestUpstreamReconnectGroupRefused(t *testing.T) {
 	}
 }
 
+// TestUpstreamReconnectOtherCommand: the news server closed the connection
+// and no longer has the session's group. The 411 to the GROUP of the new
+// connection's set-up was the answer to whatever command came next.
+func TestUpstreamReconnectOtherCommand(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		code int
+	}{
+		{"GROUP test.beta", 211},
+		{"ARTICLE <test-beta.1@upstream.test>", 220},
+		{"POST", 240},
+		{"ARTICLE 2", 423}, // (the group is gone)
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			e := newEnv(t)
+			// (0: when a second passes, ARTICLE 2 asks for the group's
+			// numbers first, and its answer is 412, not 423)
+			e.GroupTimeout = 3600
+			e.addArticles("test.beta", 2)
+			before := fakeserver.NewStore()
+			before.AddGroup("test.alpha", "gone on the second connection")
+			before.AddArticle("test.alpha", groupArticle("test.alpha", 2, []string{"body"}))
+			// The first connection has test.alpha, and ends at the
+			// command after lost is set.
+			var lost atomic.Bool
+			first := fakeserver.StoreHandler(before, fakeserver.StoreOptions{
+				BeforeReply: func(c *fakeserver.Conn, _, _, _ string) {
+					if lost.Load() {
+						c.Raw().Close()
+					}
+				}})
+			later := fakeserver.StoreHandler(e.Store, fakeserver.StoreOptions{})
+			e.Upstream = fakeserver.New(t, fakeserver.Options{Handler: func(c *fakeserver.Conn) {
+				if c.ID() == 1 {
+					first(c)
+				} else {
+					later(c)
+				}
+			}})
+			c := e.session()
+			if code, line := c.Cmd("GROUP test.alpha"); code != 211 {
+				t.Fatalf("GROUP test.alpha: %q", line)
+			}
+			lost.Store(true)
+			code, line := c.Cmd("%s", tc.cmd)
+			if code == 340 {
+				if err := c.Send("From: a@b.test\r\nSubject: s\r\nNewsgroups: test.beta\r\n" +
+					"Message-ID: <reconnect.post@client.test>\r\n\r\nbody\r\n.\r\n"); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if code, line, err = c.ReadStatus(); err != nil {
+					t.Fatal(err)
+				}
+				if n := len(e.Store.Posted()); n != 1 {
+					t.Errorf("%d articles posted, want 1", n)
+				}
+			}
+			if code != tc.code {
+				t.Errorf("%s after the lost connection: %q, want %d", tc.cmd, line, tc.code)
+			}
+			if code == 220 {
+				c.ReadDotLines()
+			}
+			if n := e.Upstream.Accepted(); n != 2 {
+				t.Errorf("%d upstream connections, want 2 (one lost)", n)
+			}
+			c.Cmd("QUIT")
+		})
+	}
+}
+
 // TestPostPostingHost: a daemon (not inetd) puts the client's host in
 // X-NNTP-Posting-Host with Article::setfield, which replaced only the
 // first such header (a forged second one stayed), took the next header

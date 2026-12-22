@@ -845,13 +845,13 @@ void RServer::connect()
 				selectgroup(_CurrentGroup.name(), 1);
 			}
 			catch(NoSuchGroupError &) {
-				// the group is gone; the connection is fine
-				RSERVER_CONNECT_ALIVE();
+				// The group is gone; the connection is fine, with
+				// no group selected. Thrown, this 411 failed the
+				// command that reconnected, also one that has
+				// nothing to do with the group: 411 to GROUP of
+				// another one, 441 to a POST that was never sent.
+				// A command that needs the group gets 412.
 				_CurrentGroup.init();
-				half_open.release();
-				connecting.release();
-				_CurrentServer->connectFailed = 0;
-				throw;
 			}
 			catch(ResponseError & re) {
 				// The connection broke at this GROUP right after
@@ -2196,7 +2196,9 @@ void RServer::article(const char *gname, artnum_t nbr, Article * art)
 	resp = issue(buf, NULL);
 	p = resp.c_str();
 	if (strncmp(p, "220", 3) != 0) {
-		// 412 cannot happen since we have already selected the newsgroup
+		// 412: connect() found the newsgroup gone (selected above)
+		if (NNTP_ISCODE(p, "412") && !_CurrentGroup.name()[0])
+			throw NoSuchGroupError("no such group", ERROR_LOCATION);
 		// 420 -"- since we specified the article nbr
 		// 430 -"- since we specified the article nbr, not the art-id
 		if (strncmp(p, "423", 3) == 0)
