@@ -371,7 +371,7 @@ void CNewsgroup::setretrysync(artnum_t c, artnum_t through, bool full)
  * The part of the chunk of [f,l] to fetch, into cf (under the shared
  * lock): the whole chunk as far as the index and the group reach, or,
  * within the group's timeout, the numbers above the synchronized ones.
- * false: the index doesn't reach [f,l], nothing to do.
+ * false: the index doesn't reach [f,l].
  */
 bool CNewsgroup::chunkrange(artnum_t f, artnum_t l, ChunkFetch & cf)
 {
@@ -715,8 +715,12 @@ bool CNewsgroup::freshen(artnum_t f, artnum_t l, int *refreshed)
 		*refreshed = 1;
 		sUpdateGroupInfo();
 	}
+	// The index no longer reaches [f,l]: another session moved it while
+	// this one waited or asked for the numbers, or it was damaged and
+	// started anew (see sUpdateGroupInfo). true gave what it holds there,
+	// nothing, as the answer: 423, or an empty list.
 	if (!chunkrange(f, l, cf))
-		return true;
+		return false;
 	// Every failure below leaves the chunk unsynchronized, so the index
 	// can't tell which of its records are missing: true would print
 	// what it holds as the complete list (ending with ".") and answer

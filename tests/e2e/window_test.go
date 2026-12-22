@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -537,6 +538,100 @@ func TestOverIndexMovedDuringReply(t *testing.T) {
 			t.Fatalf("XOVER 1-30000: record %d is %d, want %d", i, n, i+1)
 		}
 	}
+}
+
+// TestStatIndexMovedDuringGroup: as TestOverIndexMovedDuringReply, but the
+// index moves while the session's STAT, NEXT or LAST waits for the news
+// server's GROUP reply, before it looks at the index again. The number was
+// below the index then, and taken for an article that doesn't exist.
+func TestStatIndexMovedDuringGroup(t *testing.T) {
+	const g = "test.index-moved"
+	for _, tc := range []struct{ cmd, want string }{
+		{"STAT 5000", "223 5000 "}, {"NEXT", "223 5001 "}, {"LAST", "223 4999 "},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			e := newEnv(t)
+			e.Store.AddGenerated(g, "10^6 articles", fakeserver.Generator{Low: 1, High: 1_000_000})
+			// the first session's GROUP is held once hold is set
+			var hold atomic.Bool
+			held, release := make(chan struct{}), make(chan struct{})
+			upstreamWith(t, e, fakeserver.Options{StoreOpts: fakeserver.StoreOptions{
+				BeforeReply: func(c *fakeserver.Conn, cmd, _, _ string) {
+					if cmd == "GROUP" && hold.CompareAndSwap(true, false) {
+						close(held)
+						c.Wait(release)
+					}
+				}}})
+			a := e.session()
+			if code, line := a.Cmd("GROUP %s", g); code != 211 {
+				t.Fatalf("GROUP: %q", line)
+			}
+			if code, line := a.Cmd("STAT 5000"); code != 223 {
+				t.Fatalf("STAT 5000: %q", line)
+			}
+			time.Sleep(1100 * time.Millisecond) // past GroupTimeout 0
+			hold.Store(true)
+			done := make(chan string, 1)
+			go func() {
+				_, line, err := a.TryCmd("%s", tc.cmd)
+				if err != nil {
+					line = err.Error()
+				}
+				done <- line
+			}()
+			select {
+			case <-held:
+			case line := <-done:
+				t.Fatalf("%s: %q without asking for the group's numbers", tc.cmd, line)
+			}
+			b := e.session()
+			b.Cmd("GROUP %s", g)
+			if n := len(xover(t, b, 990_000, 990_009)); n != 10 {
+				t.Errorf("XOVER 990000-990009: %d records, want 10", n)
+			}
+			b.Cmd("QUIT")
+			close(release)
+			if line := <-done; !strings.HasPrefix(line, tc.want) {
+				t.Errorf("%s while the index moved: %q, want %q", tc.cmd, line, tc.want)
+			}
+		})
+	}
+}
+
+// TestOverDamagedDuringRefresh: a group database whose damage is found
+// while XOVER updates the group's numbers (the expired records are freed)
+// is started anew. XOVER answered from the new, empty one: a list without
+// a record, ending with "." as if complete.
+func TestOverDamagedDuringRefresh(t *testing.T) {
+	e := newEnv(t)
+	ids := e.addArticles("test.alpha", 21)
+	c := e.session()
+	c.Cmd("GROUP test.alpha")
+	if n := len(xover(t, c, 1, 21)); n != 21 {
+		t.Fatalf("XOVER 1-21: %d records, want 21", n)
+	}
+	// the block header before article 1's record
+	db := filepath.Join(e.Spool, "test", "alpha", ".db")
+	b, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.LastIndex(b[:bytes.Index(b, []byte(ids[0]))], []byte("1\tarticle 1 in"))
+	if at < 17 {
+		t.Fatalf("article 1's record not found in the database (%d)", at)
+	}
+	if err := overwrite(at-17, 16, 0xff)(db); err != nil {
+		t.Fatal(err)
+	}
+	e.Store.Expire("test.alpha", 3)
+	time.Sleep(1100 * time.Millisecond) // past GroupTimeout 0
+	if n := xover(t, c, 1, 21); len(n) != 19 || n[0] != 3 {
+		t.Errorf("XOVER 1-21 after 1 and 2 expired: %v, want 3-21", n)
+	}
+	if m, _ := filepath.Glob(db + ".bad*"); len(m) == 0 {
+		t.Error("the damage wasn't found: the database wasn't moved aside")
+	}
+	c.Cmd("QUIT")
 }
 
 // upstreamAsked: whether the news server got an OVER or XOVER whose range
