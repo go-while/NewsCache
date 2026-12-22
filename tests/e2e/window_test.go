@@ -539,6 +539,18 @@ func TestOverIndexMovedDuringReply(t *testing.T) {
 	}
 }
 
+// upstreamAsked: whether the news server got an OVER or XOVER whose range
+// contains part ("OVER 1-9999" for " 1-").
+func upstreamAsked(e *env, part string) bool {
+	for _, l := range e.Upstream.Lines() {
+		u := strings.ToUpper(l)
+		if (strings.HasPrefix(u, "OVER ") || strings.HasPrefix(u, "XOVER ")) && strings.Contains(u, part) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestPassedOverviewAfterTimeout: records below the cached range are only
 // passed on, and the session keeps the last chunk of them. It kept them
 // past GroupTimeout too: an article cancelled meanwhile stayed listed.
@@ -569,16 +581,4 @@ func TestPassedOverviewAfterTimeout(t *testing.T) {
 	}
 	wantNumbers(t, "XOVER 4-6 after GroupTimeout", xover(t, c, 4, 6), 4, 6)
 	c.Cmd("QUIT")
-}
-
-// upstreamAsked: whether the news server got an OVER or XOVER whose range
-// contains part ("OVER 1-9999" for " 1-").
-func upstreamAsked(e *env, part string) bool {
-	for _, l := range e.Upstream.Lines() {
-		u := strings.ToUpper(l)
-		if (strings.HasPrefix(u, "OVER ") || strings.HasPrefix(u, "XOVER ")) && strings.Contains(u, part) {
-			return true
-		}
-	}
-	return false
 }
