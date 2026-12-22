@@ -2763,6 +2763,103 @@ func TestClientLookupTimeout(t *testing.T) {
 	}
 }
 
+// TestLibwrapClientWithoutName: hosts_ctl got the address as the name of
+// a client that has none (or has another's), so LOCAL and KNOWN rules
+// matched it, and UNKNOWN and PARANOID rules didn't. The test build
+// (NEWSCACHE_TEST_CLIENT_LOOKUP) takes the name from a file: empty is an
+// address without a name, "!" a name that isn't the address's.
+func TestLibwrapClientWithoutName(t *testing.T) {
+	if os.Getenv("NEWSCACHE_LIBWRAP_TEST") != "1" {
+		t.Skip("requires a NEWSCACHE_TEST_CLIENT_LOOKUP build with libwrap (NEWSCACHE_LIBWRAP_TEST=1)")
+	}
+	if err := exec.Command("unshare", "-rm", "true").Run(); err != nil {
+		t.Skipf("no user and mount namespace here (unshare -rm: %v)", err)
+	}
+	for _, tc := range []struct {
+		rule, addr, name string
+		allow            bool // the rule's file: hosts.allow (deny ALL), else hosts.deny
+		refused          bool
+	}{
+		{"LOCAL", "[::1]", "", true, true},
+		{"LOCAL", "[::1]", "localhost", true, false},
+		{"KNOWN", "127.0.0.1", "", true, true},
+		{"KNOWN", "127.0.0.1", "!", true, true},
+		{"KNOWN", "127.0.0.1", "host.example", true, false},
+		{"UNKNOWN", "127.0.0.1", "", false, true},
+		{"UNKNOWN", "127.0.0.1", "host.example", false, false},
+		{"PARANOID", "127.0.0.1", "!", false, true},
+		{"PARANOID", "127.0.0.1", "", false, false},
+		{"127.0.0.1", "127.0.0.1", "", true, false},
+	} {
+		t.Run(fmt.Sprintf("%s %s name=%q", tc.rule, tc.addr, tc.name), func(t *testing.T) {
+			e := newEnv(t)
+			_, port, err := net.SplitHostPort(e.Listen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.Listen = tc.addr + ":" + port
+			if tc.addr == "[::1]" { // (the default has only 127.0.0.0/8)
+				e.AccessList = accessEntry("::1/128")
+			}
+			nameFile := filepath.Join(e.Dir, "lookup-name")
+			allow, deny := filepath.Join(e.Dir, "allow"), filepath.Join(e.Dir, "deny")
+			files := map[string]string{nameFile: tc.name, allow: "", deny: "ALL: " + tc.rule + "\n"}
+			if tc.allow {
+				files[allow], files[deny] = "ALL: "+tc.rule+"\n", "ALL: ALL\n"
+			}
+			for f, text := range files {
+				if err := os.WriteFile(f, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.writeConf()
+			conf, err := os.ReadFile(e.Conf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// (root of the namespace: no change of user)
+			conf = regexp.MustCompile(`(?m)^(User|Group)name .*$`).ReplaceAll(conf, nil)
+			if err := os.WriteFile(e.Conf, conf, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			o := e.procOpts("-n")
+			o.Env = append(o.Env, "NEWSCACHE_TEST_CLIENT_LOOKUP_NAME_FILE="+nameFile)
+			o.Args = append([]string{"-rm", "/bin/sh", "-c", `mount --bind "$1" /etc/hosts.allow &&
+mount --bind "$2" /etc/hosts.deny || exit 99
+shift 2; exec "$@"`, "nc", allow, deny, o.Path}, o.Args...)
+			o.Path = "unshare"
+			p := proc.StartStdio(t, o)
+			defer p.Stop()
+			var line string
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				conn, err := net.Dial("tcp", e.Listen)
+				if err == nil {
+					_ = conn.SetDeadline(deadline)
+					line, err = bufio.NewReader(conn).ReadString('\n')
+					_ = conn.Close()
+					if err != nil {
+						t.Fatalf("no greeting: %v", err)
+					}
+					break
+				}
+				select {
+				case <-p.Done():
+					t.Fatalf("daemon exited: %v\n%s", p.Wait(), p.Stderr())
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("daemon not ready: %v", err)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if refused := strings.HasPrefix(line, "502 "); refused != tc.refused {
+				t.Errorf("greeting %q, refused %v, want %v", line, refused, tc.refused)
+			}
+		})
+	}
+}
+
 // TestClientNameChecked: the name the client's reverse zone gives went
 // into X-NNTP-Posting-Host as it was. musl's getnameinfo passes CR and
 // LF through, and whoever has an address block runs its reverse zone:
