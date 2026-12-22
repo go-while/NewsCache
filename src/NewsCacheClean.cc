@@ -518,6 +518,19 @@ static void test_pause_after_range(void)
 }
 #endif
 
+// Opening a group's database (mmap) for the scan counts as an access: the
+// next run took it for a client reading the group, and removed groups read
+// since then before groups nobody had read for months. So its access time is
+// put back (times[0]; UTIME_OMIT: there was no database).
+static void reset_atime(const string & db, const struct timespec *times)
+{
+	if (times[0].tv_nsec != UTIME_OMIT &&
+	    utimensat(AT_FDCWD, db.c_str(), times, AT_SYMLINK_NOFOLLOW) != 0 &&
+	    errno != ENOENT)
+		slog.p(Logger::Warning) << "cannot reset the access time of "
+			<< db << ": " << strerror(errno) << "\n";
+}
+
 void clean(const char *cpath)
 {
 	VERB(slog.p(Logger::Debug) << "clean(" << cpath << ")\n");
@@ -589,6 +602,14 @@ void clean(const char *cpath)
 	while ((i=ngname.find ("/")) != -1) {
 		ngname[i] = '.';
 	}
+	// (taken here, not above: the scan of the directories in between can
+	// take long)
+	struct timespec times[2] = { { 0, UTIME_OMIT }, { 0, UTIME_OMIT } };
+	const string db = string(cpath) + "/.db";
+	if (dbatime != 0 && lstat(db.c_str(), &s) == 0) {
+		times[0].tv_sec = s.st_atime;
+		times[0].tv_nsec = 0;
+	}
 	NVNewsgroup *ng = NULL;
 	OverviewFmt *fmt = new OverviewFmt ();
 	artnum_t firstnr = 0;
@@ -614,6 +635,7 @@ void clean(const char *cpath)
 	if ((d = opendir(cpath)) == NULL) {
 		slog.p(Logger::Error) << "cannot reopen " << cpath << "\n";
 		delete ng;
+		reset_atime(db, times);
 		delete fmt;
 		return;
 	}
@@ -665,6 +687,7 @@ void clean(const char *cpath)
 	}
 	int have_db = ng != NULL;
 	delete ng;
+	reset_atime(db, times);
 	delete fmt;
 	// .art files in a directory without a database (it was removed while
 	// a session still had it open and stored an article, or moved aside
