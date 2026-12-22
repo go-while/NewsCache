@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -536,6 +537,38 @@ func TestOverIndexMovedDuringReply(t *testing.T) {
 			t.Fatalf("XOVER 1-30000: record %d is %d, want %d", i, n, i+1)
 		}
 	}
+}
+
+// TestPassedOverviewAfterTimeout: records below the cached range are only
+// passed on, and the session keeps the last chunk of them. It kept them
+// past GroupTimeout too: an article cancelled meanwhile stayed listed.
+func TestPassedOverviewAfterTimeout(t *testing.T) {
+	const g = "test.passed"
+	e := newEnv(t)
+	e.GroupTimeout = 3
+	var cancelled atomic.Bool
+	e.Store.AddGenerated(g, "10^6 articles", fakeserver.Generator{Low: 1, High: 1_000_000,
+		Article: func(group string, n int64) (fakeserver.Article, bool) {
+			if n == 5 && cancelled.Load() {
+				return fakeserver.Article{}, false
+			}
+			return fakeserver.GeneratedArticle(group, n)
+		}})
+	c := e.session()
+	if code, line := c.Cmd("GROUP %s", g); code != 211 {
+		t.Fatalf("GROUP: %q", line)
+	}
+	if n := len(xover(t, c, 999_990, 1_000_000)); n != 11 {
+		t.Fatalf("XOVER 999990-1000000: %d records, want 11", n)
+	}
+	wantNumbers(t, "XOVER 4-6", xover(t, c, 4, 6), 4, 5, 6)
+	cancelled.Store(true)
+	time.Sleep(4200 * time.Millisecond) // (GroupTimeout counts whole seconds)
+	if code, line := c.Cmd("STAT 5"); code != 423 {
+		t.Errorf("STAT 5 (cancelled) after GroupTimeout: %q, want 423", line)
+	}
+	wantNumbers(t, "XOVER 4-6 after GroupTimeout", xover(t, c, 4, 6), 4, 6)
+	c.Cmd("QUIT")
 }
 
 // upstreamAsked: whether the news server got an OVER or XOVER whose range
