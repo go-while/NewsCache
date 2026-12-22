@@ -3751,11 +3751,16 @@ static int tls_handshake_timeout(void)
 // The client's name (empty if it has none): the name of its address,
 // if that name has the address too; anyone can give his address any
 // name, an AccessList entry's host name too.
+// The name is empty if the address has none, and not a valid host name
+// (BAD_CLIENT_NAME, or what the reverse zone gave) if it isn't the
+// address's: libwrap's rules tell the two apart.
+#define BAD_CLIENT_NAME "!"
 static void verified_client_name(const struct sockaddr_storage *sock,
 				 socklen_t socklen, char *name, size_t size)
 {
+	// (NI_NAMEREQD: an address without a name gave the address as one)
 	if (getnameinfo((const struct sockaddr *) sock, socklen, name, size,
-			NULL, 0, 0) != 0) {
+			NULL, 0, NI_NAMEREQD) != 0) {
 		name[0] = '\0';
 		return;
 	}
@@ -3763,11 +3768,9 @@ static void verified_client_name(const struct sockaddr_storage *sock,
 	// musl's getnameinfo returns its name as it is, CR and LF too. The
 	// name goes into X-NNTP-Posting-Host and the log: "\r\n.\r\n"
 	// in it ended a posted article on the news server's connection,
-	// and the rest was read as commands.
-	if (!valid_host_name(name)) {
-		name[0] = '\0';
+	// and the rest was read as commands. (nnrpd drops the name.)
+	if (!valid_host_name(name))
 		return;
-	}
 
 	struct addrinfo hints;
 	memset(&hints, 0, sizeof(hints));
@@ -3806,7 +3809,7 @@ static void verified_client_name(const struct sockaddr_storage *sock,
 		freeaddrinfo(res);
 
 	if (!found_addr)
-		name[0] = '\0';
+		snprintf(name, size, "%s", BAD_CLIENT_NAME);
 }
 
 // Seconds the lookup of the client's name may take: 10, or ClientTimeout
@@ -3944,9 +3947,6 @@ static bool lookup_client_name(const struct sockaddr_storage *sock,
 		kill(pid, SIGKILL);
 		name[0] = '\0';
 	}
-	// (checked here again: this is what the session uses)
-	if (name[0] && !valid_host_name(name))
-		name[0] = '\0';
 	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
 		;
 	return done;
@@ -3979,6 +3979,7 @@ void nnrpd(int fd, bool tls)
 	int nice;
 #ifdef HAVE_LIBWRAP
 	bool have_peer = false;	// the client has an address (for libwrap)
+	char libwrap_name[sizeof(clt.client_name)];	// its name there
 #endif
 
 	/* set nice value for master server */
@@ -4057,6 +4058,22 @@ void nnrpd(int fd, bool tls)
 				slog.p(Logger::Notice) << clt.client_addr
 				    << " name lookup took too long, the address is used\n";
 
+			// a name that isn't the client's isn't used
+			const bool bad_name = clt.client_name[0] &&
+			    !valid_host_name(clt.client_name);
+			if (bad_name)
+				clt.client_name[0] = '\0';
+#ifdef HAVE_LIBWRAP
+			// hosts_ctl got the address as the name of a client
+			// without one: LOCAL (no dot in the name) let in any
+			// such IPv6 client, KNOWN every one, and UNKNOWN and
+			// PARANOID matched none.
+			snprintf(libwrap_name, sizeof(libwrap_name), "%s",
+				 bad_name ? STRING_PARANOID :
+				 clt.client_name[0] ? clt.client_name :
+				 STRING_UNKNOWN);
+#endif
+
 			// (bounded copies: the name came through a pipe from
 			// the lookup process)
 			if (clt.client_name[0] == '\0')
@@ -4108,7 +4125,7 @@ void nnrpd(int fd, bool tls)
 		// Check the hosts_access configuration; emulate INN error message
 		if (have_peer &&
 		    !hosts_ctl(libwrap_daemon,
-			       clt.client_name, clt.client_addr,
+			       libwrap_name, clt.client_addr,
 			       libwrap_unknown)) {
 			slog.p(Logger::Notice) << clt.
 			    client_logname << " denied - hosts.allow\n";
