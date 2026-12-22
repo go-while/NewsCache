@@ -523,6 +523,8 @@ void clean(const char *cpath)
 	VERB(slog.p(Logger::Debug) << "clean(" << cpath << ")\n");
 	DIR *d;
 	time_t dbatime;
+	// the database's access time, put back after the scan
+	struct timespec scanned = { 0, 0 };
 	char buf[MAXPATHLEN];
 
 	struct dirent *f;
@@ -542,6 +544,7 @@ void clean(const char *cpath)
 		return;
 	}
 	if (lstat(buf, &s) == 0 && S_ISREG(s.st_mode)) {
+		scanned.tv_sec = s.st_atime;
 		dbatime = MAX(s.st_atime, s.st_mtime);
 		pvector.push_back( new Entry (buf, dbatime, s) );
 		_blocks += s.st_blocks;
@@ -665,6 +668,18 @@ void clean(const char *cpath)
 	}
 	int have_db = ng != NULL;
 	delete ng;
+	// Opening the database (mmap) counts as an access: the next run took
+	// this scan for a client reading the group, and removed groups read
+	// since then before groups nobody had read for months.
+	if (dbatime != 0) {
+		struct timespec times[2] = { scanned, { 0, UTIME_OMIT } };
+		if (snprintf(buf, sizeof(buf), "%s/.db", cpath) <
+		    (int) sizeof(buf) &&
+		    utimensat(AT_FDCWD, buf, times, AT_SYMLINK_NOFOLLOW) != 0 &&
+		    errno != ENOENT)
+			slog.p(Logger::Warning) << "cannot reset the access time of "
+				<< buf << ": " << strerror(errno) << "\n";
+	}
 	delete fmt;
 	// .art files in a directory without a database (it was removed while
 	// a session still had it open and stored an article, or moved aside
