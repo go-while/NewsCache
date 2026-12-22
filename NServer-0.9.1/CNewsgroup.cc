@@ -156,8 +156,17 @@ CNewsgroup::~CNewsgroup()
 
 RNewsgroup *CNewsgroup::pass(void)
 {
-	if (!_pass)
+	// The records it keeps are fetched anew after the group's timeout, as
+	// those of the index are. (They stayed for the session, a cancelled
+	// article too, while the group's numbers didn't change.)
+	if (_pass && _pass->needs_reopen(true)) {
+		delete _pass;
+		_pass = NULL;
+	}
+	if (!_pass) {
 		_pass = new RNewsgroup(_RServer, _OverviewFormat, _NewsgroupName);
+		_pass->setttl(_TTLGroup);
+	}
 	_pass->setsize(_gfirst, _glast);
 	return _pass;
 }
