@@ -1090,6 +1090,81 @@ func TestUpdatenewsLockGroupAlone(t *testing.T) {
 	}
 }
 
+// TestUpdatenewsSkipsUnfetchable: articles larger than MaxArticleSize, or
+// refused by the news server, ended the prefetch of the group's chunk in
+// every run: the articles after them were never prefetched. Their overview
+// records still come from the news server.
+func TestUpdatenewsSkipsUnfetchable(t *testing.T) {
+	const g = "test.alpha"
+	for _, tc := range []struct {
+		name   string
+		faults fakeserver.Faults
+		large  bool
+		upto   int64 // the last article prefetched
+	}{
+		{"too large", fakeserver.Faults{}, true, 9},
+		{"refused", fakeserver.Faults{OverrideLine: map[string][]string{
+			"ARTICLE 3": {"503 not available"}, "ARTICLE 4": {"503 not available"}}}, false, 9},
+		// (refuses everything from 3 on: given up)
+		{"refuses all", fakeserver.Faults{Override: map[string][]string{"ARTICLE": {"503 no"}},
+			OverrideFrom: map[string]int{"ARTICLE": 3}}, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.Store.AddGroup(g, g)
+			for n := int64(1); n <= 9; n++ {
+				body := []string{fmt.Sprintf("body %d", n)}
+				if tc.large && n >= 3 && n <= 6 {
+					for i := 0; i < 300; i++ {
+						body = append(body, strings.Repeat("x", 70))
+					}
+				}
+				e.Store.AddArticle(g, groupArticle(g, n, body))
+			}
+			upstreamWith(t, e, fakeserver.Options{Faults: tc.faults})
+			prefetch := filepath.Join(e.Dir, "prefetch")
+			if err := os.WriteFile(prefetch, []byte(g+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.GroupTimeout = 3600
+			e.Extra = "MaxArticleSize 16384\nPrefetchFile " + prefetch
+			e.writeConf()
+			if out, err := exec.Command(updatenewsBin(t, e), "-c", e.Conf, "-g").CombinedOutput(); err != nil {
+				t.Fatalf("updatenews: %v\n%s", err, out)
+			}
+			if tc.name == "refuses all" {
+				if n := e.Upstream.Count("ARTICLE"); n != 5 {
+					t.Errorf("%d ARTICLE commands, want 5 (three refusals in a row)", n)
+				}
+			}
+			// the numbers are fresh: the skipped articles are listed
+			upstreamWith(t, e, fakeserver.Options{})
+			c := e.session()
+			if code, line := c.Cmd("GROUP %s", g); code != 211 {
+				t.Fatalf("GROUP: %q", line)
+			}
+			wantNumbers(t, "XOVER 1-9", xover(t, c, 1, 9), 1, 2, 3, 4, 5, 6, 7, 8, 9)
+			c.Cmd("QUIT")
+			// offline, what was prefetched is there
+			e.ServerOptions = "offline"
+			c = e.session()
+			if code, line := c.Cmd("GROUP %s", g); code != 211 {
+				t.Fatalf("offline GROUP: %q", line)
+			}
+			for _, n := range []int64{1, 2, 7, 8, 9} {
+				code, line := c.Cmd("ARTICLE %d", n)
+				if code == 220 {
+					c.ReadDotLines()
+				}
+				if (code == 220) != (n <= tc.upto) {
+					t.Errorf("offline ARTICLE %d: %q, prefetched up to %d", n, line, tc.upto)
+				}
+			}
+			c.Cmd("QUIT")
+		})
+	}
+}
+
 // TestUpdatenewsLimitGroupSize: an active-list refresh applies the server's
 // LimitGroupSize before the active database is used for prefetch or clients.
 func TestUpdatenewsLimitGroupSize(t *testing.T) {

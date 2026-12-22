@@ -191,6 +191,19 @@ class DuplicateArticleError:public NSError {
 };
 
 /**
+ * \class ArticleTooLargeError
+ * An article larger than MaxArticleSize: a SystemError to everyone but
+ * the prefetch, which goes on with the next article.
+ */
+class ArticleTooLargeError:public SystemError {
+  public:
+	ArticleTooLargeError(const char *file, const char *function, int line)
+		: SystemError("article larger than MaxArticleSize", -1,
+			      file, function, line)
+	{ }
+};
+
+/**
  * \class NoSuchArticleError
  * \author Thomas Gschwind
  *

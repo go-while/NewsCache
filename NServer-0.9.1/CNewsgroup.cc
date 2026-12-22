@@ -1141,6 +1141,13 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 	char *data;
 	size_t szdata;
 	artnum_t f, top;
+	// An article the news server lists but doesn't give (larger than
+	// MaxArticleSize, or refused) is left out. It ended the chunk, in
+	// every run, so the newer articles were never prefetched. After
+	// three refusals in a row the chunk is given up: the server may
+	// refuse everything now.
+	bool skipped = false;
+	int refused = 0;
 	// false: the list didn't come whole (all set: nothing is removed),
 	// and the chunk isn't marked as synchronized below
 	bool whole = listgroup(&lstgrp[0], a, b);
@@ -1168,7 +1175,23 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 		// and bigarticle tag. Check the file under the group lock.
 		if (lstgrp[f - a] && kind[f - a] != article &&
 		    (kind[f - a] != bigarticle || !spooled(f))) {
-			Article *art = retrievearticle(f);
+			Article *art = NULL;
+			try {
+				art = retrievearticle(f);
+				refused = 0;
+			}
+			catch(const ArticleTooLargeError &) {
+				skipped = true;	// (logged by readarticle)
+				refused = 0;
+			}
+			catch(const ResponseError & e) {
+				if (++refused == 3)
+					throw;
+				skipped = true;
+				slog.p(Logger::Warning) << name() << ": article "
+				    << f << " not prefetched: "
+				    << without_crlf(e._got) << "\n";
+			}
 			if (art) {
 				try {
 					GroupLock artlock(*this, NVcontainer::ExclLock);
@@ -1225,7 +1248,9 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 	// (That resize has cleared the chunk's old mark, so not marking is
 	// enough. A record dropped as unreadable, by dropbad, also counts as
 	// gone here; dropbad clears the old mark too.)
-	bool lost = false;
+	// Nor when an article was skipped: marked, the chunk had no overview
+	// record of it for the group's timeout.
+	bool lost = skipped;
 	for (f = first; whole && a <= f && f <= top; f++) {
 		if (lstgrp[f - a] && kind[f - a] && !NVArray::shas_element(f)) {
 			lost = true;
