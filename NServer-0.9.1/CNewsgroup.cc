@@ -156,24 +156,19 @@ CNewsgroup::~CNewsgroup()
 
 RNewsgroup *CNewsgroup::pass(void)
 {
+	// The records it keeps are fetched anew after the group's timeout, as
+	// those of the index are. (They stayed for the session, a cancelled
+	// article too, while the group's numbers didn't change.)
+	if (_pass && _pass->needs_reopen(true)) {
+		delete _pass;
+		_pass = NULL;
+	}
 	if (!_pass) {
 		_pass = new RNewsgroup(_RServer, _OverviewFormat, _NewsgroupName);
 		_pass->setttl(_TTLGroup);
 	}
 	_pass->setsize(_gfirst, _glast);
 	return _pass;
-}
-
-// pass() at the start of a command: the records it keeps are fetched anew
-// after the group's timeout, as those of the index are. (They stayed for
-// the session, a cancelled article too, while the numbers didn't change.)
-RNewsgroup *CNewsgroup::pass_anew(void)
-{
-	if (_pass && _pass->needs_reopen(true)) {
-		delete _pass;
-		_pass = NULL;
-	}
-	return pass();
 }
 
 /*
@@ -880,7 +875,7 @@ void CNewsgroup::print(ostream & os, int what, const char *header,
 		return;
 	cl = cover_safe(f, l);
 	if (cl != f) {
-		RNewsgroup *p = pass_anew();
+		RNewsgroup *p = pass();
 		pl = cl ? cl - 1 : l;
 		switch (what) {
 		case print_over:
@@ -1019,7 +1014,7 @@ const char *CNewsgroup::getover(artnum_t nbr)
 	r = cover_safe(nbr, l);
 	if (r && r <= nbr && freshen(nbr, nbr, &refreshed))
 		return NVNewsgroup::getover(nbr);
-	o = pass_anew()->getover(nbr);
+	o = pass()->getover(nbr);
 	over = o ? o : "";
 	return over.c_str();
 }
