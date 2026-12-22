@@ -523,8 +523,6 @@ void clean(const char *cpath)
 	VERB(slog.p(Logger::Debug) << "clean(" << cpath << ")\n");
 	DIR *d;
 	time_t dbatime;
-	// the database's access time, put back after the scan
-	struct timespec scanned = { 0, 0 };
 	char buf[MAXPATHLEN];
 
 	struct dirent *f;
@@ -544,7 +542,6 @@ void clean(const char *cpath)
 		return;
 	}
 	if (lstat(buf, &s) == 0 && S_ISREG(s.st_mode)) {
-		scanned.tv_sec = s.st_atime;
 		dbatime = MAX(s.st_atime, s.st_mtime);
 		pvector.push_back( new Entry (buf, dbatime, s) );
 		_blocks += s.st_blocks;
@@ -602,7 +599,15 @@ void clean(const char *cpath)
 	// error: log it and treat the group as having no database, so its
 	// .art files go. (NC_CATCH_ALL rethrew it, and the run ended with
 	// SIGABRT.)
+	// Its access time, to put back below: taken here, not above, as the
+	// scan of the directories in between can take long.
+	struct timespec times[2] = { { 0, UTIME_OMIT }, { 0, UTIME_OMIT } };
 	if (dbatime != 0) {
+		if (snprintf(buf, sizeof(buf), "%s/.db", cpath) <
+		    (int) sizeof(buf) && lstat(buf, &s) == 0) {
+			times[0].tv_sec = s.st_atime;
+			times[0].tv_nsec = 0;
+		}
 		try {
 			ng = open_spool_group(fmt, cpath, ngname.c_str());
 		} catch (const NoSuchGroupError &e) {
@@ -671,8 +676,7 @@ void clean(const char *cpath)
 	// Opening the database (mmap) counts as an access: the next run took
 	// this scan for a client reading the group, and removed groups read
 	// since then before groups nobody had read for months.
-	if (dbatime != 0) {
-		struct timespec times[2] = { scanned, { 0, UTIME_OMIT } };
+	if (times[0].tv_nsec != UTIME_OMIT) {
 		if (snprintf(buf, sizeof(buf), "%s/.db", cpath) <
 		    (int) sizeof(buf) &&
 		    utimensat(AT_FDCWD, buf, times, AT_SYMLINK_NOFOLLOW) != 0 &&
