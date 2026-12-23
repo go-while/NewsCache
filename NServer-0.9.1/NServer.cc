@@ -227,8 +227,8 @@ int LServer::post(Article * article)
 // command wrote to whatever the memory held (cChunk crashed on FreeBSD).
 RServer::RServer(MPList * serverlist)
 :	_ServerList(NULL), _CurrentServer(NULL), _pServerStream(NULL),
-	_authenticating(0), _connecting(0), _active_incomplete(false),
-	_active_any_complete(false), _MaxArticleSize(1024 * 1024)
+	_authenticating(0), _connecting(0), _over_unlisted(false),
+	_active_incomplete(false), _active_any_complete(false), _MaxArticleSize(1024 * 1024)
 {
 	VERB(slog.p(Logger::Debug) << "RServer::RServer/1\n");
 	init(serverlist);
@@ -456,6 +456,7 @@ void RServer::connect()
 		mode_reader_after_login = 0;
 		mode_reader_503 = false;
 		overview_fmt_fallback = false;
+		_over_unlisted = false;
 		slog.p(Logger::Debug) << "RServer::connect: Connecting to " <<
 		  _CurrentServer->hostname << " to servicename " <<
 		  _CurrentServer->servicename << "\n";
@@ -654,7 +655,7 @@ void RServer::connect()
 			resp = issue("capabilities\r\n", NULL);
 			RSERVER_CONNECT_CHECK_CLOSED("CAPABILITIES", true);
 			if (NNTP_ISCODE(resp.c_str(), "101")) {
-				bool post = false;
+				bool post = false, over = false;
 				ReplyBudget budget(OVERVIEW_FMT_ROWS, OVERVIEW_FMT_BYTES,
 						   OVERVIEW_FMT_SECONDS);
 				try {
@@ -683,6 +684,9 @@ void RServer::connect()
 						if (strncasecmp(line.c_str(), "POST", 4) == 0 &&
 						    strchr(" \t\r\n", line[4]))
 							post = true;
+						if (strncasecmp(line.c_str(), "OVER", 4) == 0 &&
+						    strchr(" \t\r\n", line[4]))
+							over = true;
 					}
 					reply.finish();
 				} catch(const ReplyLimitError &e) {
@@ -697,6 +701,7 @@ void RServer::connect()
 				RSERVER_CONNECT_CHECK_CONNECTION
 				    ("Cannot read data from %s:%s");
 				grt = post ? "200" : "201";
+				_over_unlisted = !over;	// (XOVER, see overview())
 			} else if (resp[0] >= '1' && resp[0] <= '3') {
 				// (another positive reply may come with a
 				// block: that closes the connection, as for
@@ -1147,6 +1152,14 @@ string RServer::issue(const char *command, const char *expresp)
 	int rs;
 	int i = _CurrentServer->retries + 1;
 	int relogin = 0;
+	// OVER and LISTGROUP can be done without (XOVER, the overview). Some
+	// servers answer a command they don't know with 400 and go on. Taken
+	// for a close each time, OVER was sent until the retries ran out, and
+	// XOVER never. A 400 to it on a new connection too (or with no
+	// retry left) is its reply, if the server doesn't close behind it.
+	bool closed400 = false;
+	const bool optional = strncasecmp(command, "over ", 5) == 0 ||
+	    strncasecmp(command, "listgroup ", 10) == 0;
 	// An AUTHINFO of a login again in the middle of a session (a 480):
 	// a new connection logs in itself (connect), so after one this
 	// command is done, not sent again (see below).
@@ -1212,6 +1225,10 @@ string RServer::issue(const char *command, const char *expresp)
 			    p(Logger::
 			      Warning) <<
 			    "RServer::issue: no connection to news server\n";
+		} else if ((closed400 || i == 1) && optional &&
+			   strncmp(resp.c_str(), "400", 3) == 0 &&
+			   !_pServerStream->input_pending()) {
+			break;
 		} else if (strncmp(resp.c_str(), "400", 3) == 0
 			   || (strncmp(resp.c_str(), "503", 3) == 0
 			       && _pServerStream->input_pending())) {
@@ -1222,6 +1239,7 @@ string RServer::issue(const char *command, const char *expresp)
 			// when it closed an idle connection, which the next
 			// command reads: that one has the end of the stream
 			// right behind it.
+			closed400 = resp[0] == '4';
 			slog.
 			    p(Logger::
 			      Warning) <<
@@ -1764,7 +1782,7 @@ uint64_t RServer::liststep(const char *gname, artnum_t a, artnum_t b,
 		string c(buf), e("211");
 		// (and LISTGROUP is no use with this server, as in
 		// listgroup(): else every step made a new connection)
-		if (reply_unexpected(resp))
+		if (reply_unexpected(resp) || NNTP_ISCODE(resp.c_str(), "400"))
 			_CurrentServer->nntpflags &= ~MPListEntry::F_LISTGROUP;
 		throw ResponseError(c, e, resp);
 	}
@@ -2064,8 +2082,10 @@ artnum_t RServer::overviewrange(Newsgroup * ng, artnum_t fst,
 	}
 	selectgroup(ng->name());
 	for (;;) {
+		// (a server whose CAPABILITIES doesn't list OVER gets XOVER)
 		const bool over = (_CurrentServer->nntpflags & MPListEntry::F_OVER)
-		    && !over_refused;
+		    && !over_refused && (!_over_unlisted ||
+		    !(_CurrentServer->nntpflags & MPListEntry::F_XOVER));
 		fmt = over ? "over %llu-%llu\r\n" : "xover %llu-%llu\r\n";
 		if (!over && !(_CurrentServer->nntpflags & MPListEntry::F_XOVER)) {
 			if (over_refused)

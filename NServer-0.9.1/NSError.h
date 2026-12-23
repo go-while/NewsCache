@@ -400,18 +400,21 @@ class UpstreamReplyError:public Error {
 // 503 with the end of the connection behind it was taken for a close by
 // RServer::issue, which sent the command again), or a positive reply the
 // command doesn't expect: the command can't be framed with that server
-// (RServer::reply_unexpected closed the connection). Other replies, such
-// as 400, 403, 480 or 502, are failures of the request, not of the
-// command.
+// (RServer::reply_unexpected closed the connection). So does a 400 that
+// RServer::issue returns (to OVER or LISTGROUP, on a new connection too or
+// with no retry left).
+// Other replies, such as 403, 480 or 502, are failures of the request, not
+// of the command.
 inline bool reply_unsupported(const std::string & got)
 {
-	return got.compare(0, 3, "500") == 0 || got.compare(0, 3, "501") == 0 ||
+	return got.compare(0, 3, "400") == 0 ||
+	    got.compare(0, 3, "500") == 0 || got.compare(0, 3, "501") == 0 ||
 	    got.compare(0, 3, "503") == 0 ||
 	    (!got.empty() && got[0] >= '1' && got[0] <= '3');
 }
 
 // Only an unsupported LISTGROUP (or its range form) permits an overview
-// fallback. Other replies, such as 400 or 502, are upstream failures. A
+// fallback. Other replies, such as 403 or 502, are upstream failures. A
 // positive reply other than 211 counts as unsupported: LISTGROUP can't be
 // framed with that server (RServer::reply_unexpected closed the
 // connection). Only LISTGROUP's own reply counts: a refused GROUP, or a

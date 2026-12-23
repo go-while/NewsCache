@@ -694,7 +694,10 @@ up to that limit, so with the defaults a command can wait well over an
 hour); @samp{503} (``feature not supported'' in RFC 3977) only when the
 server has closed the connection behind it, as old INN versions did
 with @samp{503 Timeout} on an idle connection. Otherwise a @samp{503}
-is an ordinary error reply and isn't sent again. A connection that the
+is an ordinary error reply and isn't sent again. When a new connection
+answers @code{OVER} or @code{LISTGROUP} with @samp{400} too (or no retry
+is left) and stays open, the news server doesn't know the command, and
+NewsCache goes on without it. A connection that the
 server closes, or on which @code{ReadTimeout} or a status line's limit
 runs out, while NewsCache sets it up (at the
 greeting, or at @code{MODE READER}, @code{STARTTLS}, @code{AUTHINFO},
