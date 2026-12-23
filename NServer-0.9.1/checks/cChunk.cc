@@ -44,12 +44,23 @@ static int failures = 0;
 	} \
 } while (0)
 
+// A small article number nbr.
+static Article *probe_article(artnum_t nbr)
+{
+	char t[256];
+	int n = snprintf(t, sizeof(t), "Message-ID: <%llu@chunk.invalid>\r\n"
+			 "Subject: Subject %llu\r\n"
+			 "From: poster@example.invalid\r\n\r\nbody\r\n",
+			 (unsigned long long) nbr, (unsigned long long) nbr);
+	return new Article(nbr, t, n);
+}
+
 // prefetchchunk (updatenews -g) with a news server that lists every number
 // of the range (ListingServer), or one that can't be reached (then
 // LISTGROUP fails: every number counts as listed, and the chunk isn't
-// marked, not even with a retry entry); retrievearticle finds nothing
-// (and can change the group meanwhile, as another session would, or
-// throw, as for an article the server failed to send).
+// marked, not even with a retry entry); retrievearticle gives a small
+// article (and can change the group meanwhile, as another session would,
+// or throw, as for an article the server failed to send).
 struct PrefetchProbe:public CNewsgroup {
 	void (*on_fetch) (void *);
 	void *arg;
@@ -58,13 +69,13 @@ struct PrefetchProbe:public CNewsgroup {
 	:CNewsgroup(rs, fmt, dir, name), on_fetch(NULL), arg(NULL) {
 		setttl(3600);
 	}
-	virtual Article *retrievearticle(artnum_t) {
+	virtual Article *retrievearticle(artnum_t nbr) {
 		if (on_fetch) {
 			void (*f) (void *) = on_fetch;
 			on_fetch = NULL;
 			f(arg);
 		}
-		return NULL;
+		return probe_article(nbr);
 	}
 	void grow(artnum_t f, artnum_t l) {
 		cover(f, l);
@@ -390,12 +401,11 @@ static void prefetch_sync(const string & dir)
 struct FullDiskProbe:public PrefetchProbe {
 	bool full;
 	int refused;		// the times the file couldn't grow
-	artnum_t give;		// retrievearticle gives an article for it
 	artnum_t fire_at;	// on_fetch runs at its fetch (0: the first)
 	FullDiskProbe(RServer * rs, OverviewFmt * fmt, const char *dir,
 		      const char *name)
 	:PrefetchProbe(rs, fmt, dir, name), full(false), refused(0),
-	 give(0), fire_at(0) {
+	 fire_at(0) {
 	}
 	virtual Article *retrievearticle(artnum_t nbr) {
 		if (on_fetch && (!fire_at || nbr == fire_at)) {
@@ -403,15 +413,7 @@ struct FullDiskProbe:public PrefetchProbe {
 			on_fetch = NULL;
 			f(arg);
 		}
-		if (!give || nbr != give)
-			return NULL;
-		char t[256];
-		int n = snprintf(t, sizeof(t), "Message-ID: <%llu@chunk.invalid>\r\n"
-				 "Subject: Subject %llu\r\n"
-				 "From: poster@example.invalid\r\n\r\nbody\r\n",
-				 (unsigned long long) nbr,
-				 (unsigned long long) nbr);
-		return new Article(nbr, t, n);
+		return probe_article(nbr);
 	}
 	virtual size_t resize(size_t nsz) {
 		if (full) {
@@ -866,17 +868,20 @@ static void resize_failure(const string & dir)
 		g.printoverdb(all, 1, 100);
 		CHECK(lines(all.str()) == 100);
 	}
-	// The same in updatenews -g (prefetchchunk): it found the overview
-	// records of 1-100 but 50 and asks for the articles one by one;
-	// during the first, another session's resize frees 1-100 and fails.
+	// The same in updatenews -g (prefetchchunk): it found the articles
+	// 1-100 but 50 and asks for that one; meanwhile another session's
+	// resize frees 1-100 and fails.
 	// The chunk was marked through 100.
 	{
 		FullDiskProbe g(&rs, &fmt, dir.c_str(), "test.resize.prefetch");
 		g.setsize(1, 30000);
 		g.reindex(1, 100);
 		for (artnum_t n = 1; n <= 100; n++)
-			if (n != 50)
-				g.setover(over_record(n));
+			if (n != 50) {
+				Article *a = probe_article(n);
+				g.setarticle(a);
+				delete a;
+			}
 		g.on_fetch = resize_far_above_cb;
 		g.arg = &g;
 		g.prefetch(1, 100);
@@ -896,13 +901,11 @@ static void resize_failure(const string & dir)
 		FullDiskProbe g(&rs, &fmt, dir.c_str(), "test.resize.prefetchnew");
 		g.setsize(1, 30000);
 		g.reindex(1, 100);
-		g.give = 1;
 		g.fire_at = 2;
 		g.on_fetch = resize_far_above_cb;
 		g.arg = &g;
 		g.prefetch(1, 100);
 		CHECK(g.on_fetch == NULL);	// (the resize happened)
-		g.give = 0;
 		CHECK(!g.hasrecord(1));
 		CHECK(!g.marked(0, &through));
 		// STAT 1: not 423
