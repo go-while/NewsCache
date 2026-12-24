@@ -1155,7 +1155,7 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 	size_t szdata;
 	artnum_t f, top;
 	// An article the news server lists but doesn't give (larger than
-	// MaxArticleSize, or refused) is left out. It ended the chunk, in
+	// MaxArticleSize, refused, or 423) is left out. It ended the chunk, in
 	// every run, so the newer articles were never prefetched. After
 	// three refusals in a row the chunk is given up: the server may
 	// refuse everything now.
@@ -1224,6 +1224,10 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 					throw;
 				}
 				delete art;
+			} else {
+				// Listed, but 423: maybe only for now (an
+				// article in slow storage).
+				skipped = true;
 			}
 		} else if (!lstgrp[f - a] && kind[f - a]) {
 			// We do have this article, but it has been deleted

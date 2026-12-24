@@ -1105,6 +1105,10 @@ func TestUpdatenewsSkipsUnfetchable(t *testing.T) {
 		{"too large", fakeserver.Faults{}, true, 9},
 		{"refused", fakeserver.Faults{OverrideLine: map[string][]string{
 			"ARTICLE 3": {"503 not available"}, "ARTICLE 4": {"503 not available"}}}, false, 9},
+		// (listed, but not there for now)
+		{"423", fakeserver.Faults{OverrideLine: map[string][]string{
+			"ARTICLE 3": {"423 no such article"}, "ARTICLE 4": {"423 no such article"},
+			"ARTICLE 5": {"423 no such article"}}}, false, 9},
 		// (refuses everything from 3 on: given up)
 		{"refuses all", fakeserver.Faults{Override: map[string][]string{"ARTICLE": {"503 no"}},
 			OverrideFrom: map[string]int{"ARTICLE": 3}}, false, 2},
