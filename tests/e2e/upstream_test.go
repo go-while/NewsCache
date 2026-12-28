@@ -3022,3 +3022,25 @@ func TestNotCachedRegroupAfterTimeout(t *testing.T) {
 		t.Errorf("STAT 3 after GroupTimeout: %q, want 223", line)
 	}
 }
+
+// TestUpstreamArticleNumber430: a news server that answers ARTICLE <number>
+// with 430 instead of 423 doesn't have the article; clients got 403.
+func TestUpstreamArticleNumber430(t *testing.T) {
+	e := newEnv(t)
+	e.addArticles("test.alpha", 3)
+	upstreamWith(t, e, fakeserver.Options{Faults: fakeserver.Faults{
+		OverrideLine:  map[string][]string{"ARTICLE 2": {"430 No such article"}},
+		OverrideTimes: map[string]int{"ARTICLE": 1},
+	}})
+	c := e.session()
+	if code, line := c.Cmd("GROUP test.alpha"); code != 211 {
+		t.Fatalf("GROUP: %q", line)
+	}
+	if code, line := c.Cmd("ARTICLE 2"); code != 423 {
+		t.Errorf("ARTICLE 2: %q, want 423", line)
+	}
+	// (430 only once: the server has it now)
+	if code, line := c.Cmd("ARTICLE 2"); code != 220 {
+		t.Errorf("ARTICLE 2 again: %q, want 220", line)
+	}
+}

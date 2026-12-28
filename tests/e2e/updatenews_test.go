@@ -1109,6 +1109,10 @@ func TestUpdatenewsSkipsUnfetchable(t *testing.T) {
 		{"423", fakeserver.Faults{OverrideLine: map[string][]string{
 			"ARTICLE 3": {"423 no such article"}, "ARTICLE 4": {"423 no such article"},
 			"ARTICLE 5": {"423 no such article"}}}, false, 9},
+		// (the wrong code for a number, but some servers send it)
+		{"430", fakeserver.Faults{OverrideLine: map[string][]string{
+			"ARTICLE 3": {"430 no such article"}, "ARTICLE 4": {"430 no such article"},
+			"ARTICLE 5": {"430 no such article"}}}, false, 9},
 		// (refuses everything from 3 on: given up)
 		{"refuses all", fakeserver.Faults{Override: map[string][]string{"ARTICLE": {"503 no"}},
 			OverrideFrom: map[string]int{"ARTICLE": 3}}, false, 2},
