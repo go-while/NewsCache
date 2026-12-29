@@ -694,6 +694,32 @@ func TestUpstreamEmptiedGroup(t *testing.T) {
 	}
 }
 
+// TestGroupEmptyInActiveList: a group the news server lists with "0 0" is
+// empty; GROUP and LISTGROUP gave its count as 1 until GroupTimeout.
+func TestGroupEmptyInActiveList(t *testing.T) {
+	e := newEnv(t)
+	e.Store.AddGroup("test.empty", "no articles")
+	upstreamWith(t, e, fakeserver.Options{Faults: fakeserver.Faults{
+		Override: map[string][]string{"LIST": {"215 list", "test.empty 0 0 y", "."}},
+	}})
+	e.GroupTimeout = 600
+	c := e.session()
+	if code, line := c.Cmd("LIST ACTIVE"); code != 215 {
+		t.Fatalf("LIST ACTIVE: %q", line)
+	} else if l := c.ReadDotLines(); !containsLine(l, "test.empty 0 0 y") {
+		t.Fatalf("LIST ACTIVE: %q, want test.empty 0 0 y", l)
+	}
+	for _, cmd := range []string{"GROUP", "LISTGROUP"} {
+		if code, line := c.Cmd("%s test.empty", cmd); code != 211 || !strings.HasPrefix(line, "211 0 0 0 test.empty") {
+			t.Errorf("%s: %q, want 211 0 0 0", cmd, line)
+		} else if cmd == "LISTGROUP" {
+			if l := c.ReadDotLines(); len(l) != 0 {
+				t.Errorf("LISTGROUP: %q, want no numbers", l)
+			}
+		}
+	}
+}
+
 // TestUpstreamTooManyConnections: the provider's connection limit is
 // reached ("502 Too many connections" as greeting). The client gets an
 // error for the command that needed the server, the session goes on, and
