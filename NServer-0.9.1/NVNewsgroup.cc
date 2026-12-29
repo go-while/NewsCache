@@ -390,9 +390,19 @@ int NVNewsgroup::clamp(artnum_t * f, artnum_t * l)
 	return *f <= *l;
 }
 
+// Whether an index of [lo,hi] is larger than it may be. It starts at a
+// chunk's first number, so that a group that grows doesn't move it for each
+// new article, and still holds the newest MAX_INDEX_SPAN numbers: up to a
+// chunk less one number more. (It started at the next chunk, and up to 9999
+// of those numbers were never cached, nor prefetched by updatenews.)
+static inline bool index_too_large(artnum_t lo, artnum_t hi)
+{
+	return hi - lo + 1 > MAX_INDEX_SPAN + OVERVIEW_CHUNK - 1;
+}
+
 /*
  * Makes the index cover as much of [f,l] (already clamped) as it may:
- * at most MAX_INDEX_SPAN numbers, the newest ones. Returns the first
+ * the newest MAX_INDEX_SPAN numbers (see index_too_large). Returns the first
  * covered number (everything from there to l is covered), or 0 if no
  * part is: numbers below the index that are far from it are served
  * from the news server without caching, rather than growing the index
@@ -451,8 +461,8 @@ artnum_t NVNewsgroup::cover(artnum_t f, artnum_t l)
 	}
 	if (lo < gf)
 		lo = gf;
-	if (hi - lo + 1 > MAX_INDEX_SPAN)
-		lo = chunk_start(hi - MAX_INDEX_SPAN + OVERVIEW_CHUNK);
+	if (index_too_large(lo, hi))
+		lo = chunk_start(hi - MAX_INDEX_SPAN + 1);
 	if (lo != arrfst || hi != arrlst || !synchdr())
 		resize_index(lo, hi);
 	r = 0;
@@ -507,11 +517,10 @@ void NVNewsgroup::setsize(artnum_t f, artnum_t l)
 			// nothing of the group in the index any more
 			clearindex();
 		} else {
-			if (hi - lo + 1 > MAX_INDEX_SPAN) {
+			if (index_too_large(lo, hi)) {
 				// an index of an older version, which covered
 				// the whole group: keep the newest part
-				lo = chunk_start(hi - MAX_INDEX_SPAN +
-						 OVERVIEW_CHUNK);
+				lo = chunk_start(hi - MAX_INDEX_SPAN + 1);
 			}
 			// The new table may not fit (disk full): the old
 			// index stays as it is (resize_index), the group is

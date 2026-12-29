@@ -854,7 +854,8 @@ group's first to its last: 57 GB for a binary group with numbers from
 60000000000 to 67486767815.)
 
 The spool's index of a group covers at most the newest 10000000
-article numbers that clients have read (80 MB). Articles further back
+article numbers that clients have read, and up to 9999 more (80 MB).
+Articles further back
 are still served, but passed through from the news server without
 being cached. @code{LISTGROUP} asks the news server in steps too and
 passes each list on as it arrives, without caching it: 10000 numbers at

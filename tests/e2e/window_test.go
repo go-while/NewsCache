@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -269,6 +270,41 @@ func TestOverviewWindowChunks(t *testing.T) {
 					lg, e.Upstream.Lines()[from:])
 			}
 			c.Cmd("QUIT")
+		})
+	}
+}
+
+// TestPrefetchWindowStart: updatenews fetches the newest 10000000 numbers of
+// a larger group from the first of them on (2 here); it began at the next
+// multiple of 10000, and offline the articles before that were missing.
+func TestPrefetchWindowStart(t *testing.T) {
+	for _, tc := range []struct {
+		opt, cmd string
+		code     int
+	}{{"-o", "STAT", 223}, {"-g", "ARTICLE", 220}} {
+		t.Run(tc.opt, func(t *testing.T) {
+			e := winEnv(t, 1, 10_000_001)
+			file := filepath.Join(e.Dir, "prefetch")
+			if err := os.WriteFile(file, []byte(bigGroup+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.Extra = "PrefetchFile " + file
+			e.writeConf()
+			if out, err := exec.Command(updatenewsBin(t, e), "-c", e.Conf, tc.opt).CombinedOutput(); err != nil {
+				t.Fatalf("updatenews %s: %v\n%s", tc.opt, err, out)
+			}
+			e.ServerOptions = "offline"
+			c := e.session()
+			if code, line := c.Cmd("GROUP %s", bigGroup); code != 211 {
+				t.Fatalf("GROUP: %q", line)
+			}
+			for _, n := range []int64{2, 3, 10_000_001} {
+				if code, line := c.Cmd("%s %d", tc.cmd, n); code != tc.code {
+					t.Errorf("offline %s %d: %q, want %d", tc.cmd, n, line, tc.code)
+				} else if code == 220 {
+					c.ReadDotLines()
+				}
+			}
 		})
 	}
 }
