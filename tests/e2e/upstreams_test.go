@@ -447,6 +447,39 @@ func testSeveralServers(t *testing.T, opts string) {
 	}
 }
 
+// TestMessageIDXref: an article by Message-ID keeps the Xref entries of the
+// groups its server is configured for, whether a group is selected or not;
+// they were removed before the first GROUP and on a server asked second.
+func TestMessageIDXref(t *testing.T) {
+	const onA, onB = "<on-a@upstream.test>", "<on-b@upstream.test>"
+	e := newEnv(t)
+	e.Store.AddGroup("test.alpha", "on A")
+	e.Store.AddArticle("test.alpha", crossArticle(2, onA, "a.test test.alpha:2 test.beta:4"))
+	st := fakeserver.NewStore()
+	st.AddGroup("test.beta", "on B")
+	st.AddArticle("test.beta", crossArticle(105, onB, "b.test test.beta:105 test.alpha:8"))
+	b := fakeserver.New(t, fakeserver.Options{Store: st})
+	e.ExtraServers = serverBlock(b, "test.beta")
+	c := e.session()
+	get := func(what, id, want string) {
+		t.Helper()
+		if code, line := c.Cmd("ARTICLE %s", id); code != 220 {
+			t.Fatalf("%s: %q", what, line)
+		}
+		if a := c.ReadDotLines(); !containsLine(a, want) {
+			t.Errorf("%s: %q, want %q", what, a, want)
+		}
+	}
+	get("from A, no group", onA, "Xref: a.test test.alpha:2")
+	get("from B, asked second", onB, "Xref: b.test test.beta:105")
+	get("from B, asked first now, no group", onB, "Xref: b.test test.beta:105")
+	if code, line := c.Cmd("GROUP test.alpha"); code != 211 {
+		t.Fatalf("GROUP: %q", line)
+	}
+	get("from A, in test.alpha", onA, "Xref: a.test test.alpha:2")
+	get("from B, in test.alpha", onB, "Xref: b.test test.beta:105")
+}
+
 // TestUpstreamMovedToOtherServer: the admin moves a group to another
 // server, which numbers it differently. With numbers above the old ones
 // the cached articles go and the new server's are served. With numbers
