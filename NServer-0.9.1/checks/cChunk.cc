@@ -83,6 +83,14 @@ struct PrefetchProbe:public CNewsgroup {
 	void prefetch(artnum_t a, artnum_t b) {
 		prefetchchunk(a, b);
 	}
+	// a stored article nbr that can't be parsed (its head has no end)
+	void store_bad(artnum_t nbr) {
+		NVLock guard(*this, NVcontainer::ExclLock);
+		string value(1, (char) article);
+		value += "From: a@x\r\nSubject: bad";
+		value += '\0';
+		NVArray::sset(nbr - arrfst, value.data(), value.size());
+	}
 	// chunk c's entry, if it says synchronized
 	bool marked(artnum_t c, artnum_t * through) {
 		return stamp(c, through) != 0;
@@ -969,6 +977,35 @@ static long long chunks(artnum_t f, artnum_t l, long long max)
 	return n;
 }
 
+// A record that goes while getover (STAT, NEXT, LAST) looks at it: the
+// news server's record is given, not "no such article".
+static void getover_unreadable(const string & dir)
+{
+	ListingServer srv;
+	if (srv.port.empty()) {
+		CHECK(!"a loopback listener for the news server");
+		return;
+	}
+	MPList list;
+	MPListEntry e;
+	e.hostname = "127.0.0.1";
+	e.servicename = srv.port;
+	e.read = "*";
+	e.postTo = "*";
+	e.retries = 0;
+	e.nntpflags = MPListEntry::F_LISTGROUP | MPListEntry::F_XOVER;
+	list.entries.push_back(e);
+	DbRServer rs(&list, dir + "/.active64");
+	OverviewFmt fmt;
+	PrefetchProbe g(&rs, &fmt, dir.c_str(), "test.getover.unreadable");
+	g.setsize(1, 30000);
+	ostringstream out;
+	g.printoverdb(out, 10000, 10010);
+	g.store_bad(10005);
+	CHECK(string(g.getover(10005)) == over_record(10005));
+	CHECK(string(g.getover(10006)) == over_record(10006));
+}
+
 int main()
 {
 	// (a write to a check's news server that has gone would end the
@@ -1005,6 +1042,7 @@ int main()
 	string dir;
 	if (test_temp::create("cChunk", dir)) {
 		prefetch_sync(dir);
+		getover_unreadable(dir);
 		// its own directory below (test_temp makes one per program,
 		// and removes it with what is in it)
 		string sub = dir + "/resize";
