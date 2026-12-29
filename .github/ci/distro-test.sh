@@ -22,7 +22,8 @@ elif command -v apt-get >/dev/null; then
 	apt-get -y -qq install --no-install-recommends build-essential texinfo \
 		libgnutls28-dev libpam0g-dev libcrypt-dev zlib1g-dev ca-certificates procps
 elif command -v zypper >/dev/null; then
-	zypper -n -q install gcc-c++ make texinfo libgnutls-devel pam-devel \
+	# makeinfo, not texinfo: that pulls in TeX
+	zypper -n -q install gcc-c++ make makeinfo libgnutls-devel pam-devel \
 		libxcrypt-devel zlib-devel tar gzip shadow util-linux procps
 elif command -v pacman >/dev/null; then
 	# Arch: no partial upgrades, so update the image first
