@@ -118,10 +118,10 @@ Codex (at 8a3aa26, rows #425 to #428, and at 7e93821, rows #434 to
 #436), once for the allocator's internals, above all what a killed
 process leaves behind (at 7e93821, rows #429 to #433 and #437), and once
 as a whole by five reviewers, one per area group (at c53d342, rows #440
-to #446). A live test against a large binary provider then found #448
-and #449. Each finding was checked against the code and fixed with a
+to #446). A live test against a large binary provider then found #448,
+#449 and #453. Each finding was checked against the code and fixed with a
 test that fails without the fix. #423 only extended the manual (what a
-full spool disk does), #424 only updated nntp-testkit, and #407, #438
+full spool disk does), #424 and #454 only updated nntp-testkit, and #407, #438
 and #439 only updated dependencies; they have no row.
 There are no open points left; the ones from 1.3.22 are all in the
 table.
@@ -535,6 +535,7 @@ table.
 | newscacheclean's own scan changed the access times of the group databases, by which it decides what to remove: with the spool over SpoolSize, the next run could remove groups read recently before ones unread for months (on file systems that keep access times). The scan puts the access time back | 11 | review of c53d342 (E2) | #446 |
 | A news server that answers a command it doesn't know with 400 and keeps the connection open (seen on a large binary provider) was taken for one that closed it: `OVER` was sent again on a new connection until `Retries` ran out, `XOVER` was never tried, and clients got 403 instead of the overview. After a login, a server whose CAPABILITIES don't list OVER gets XOVER at once; otherwise a 400 to OVER or LISTGROUP counts as not supported when a new connection answers 400 too, or no retry is left, and the server doesn't close behind it | 7 | live test (binary provider) | #448 |
 | `updatenews -g` marked a chunk as synchronized although an article LISTGROUP listed got 423 (some binary servers do that while they fetch it from slow storage): the article was missing from the overview until GroupTimeout was over. The chunk stays unmarked, and the next run asks for the article again | 7, 9, 12 | live test (binary provider) | #449 |
+| A news server that answers `ARTICLE <number>` with 430 instead of 423 (seen on a large binary provider): clients got 403, and `updatenews -g` gave up the rest of its step of 10000 numbers after three of them in a row. It counts as 423 | 7, 12 | live test (binary provider) | #453 |
 
 ## Open points
 

@@ -1,3 +1,29 @@
+newscache (1.3.24-1) unstable; urgency=medium
+
+  * Cached groups: a news server's cut-off, refused or failed reply is no
+    longer taken as the complete list: articles were missing, or deleted
+    ones listed, until GroupTimeout was over; overview fetches have a
+    limit in records, bytes and time
+  * News servers: temporary refusals no longer turn OVER, LISTGROUP or
+    MODE READER off; closed connections are made again during the
+    set-up too; a status line has a time limit; the other servers are
+    asked when a Message-ID lookup fails on one; 400 for an unknown
+    command and 430 for an article number understood
+  * POST: asks with STAT before it sends an article again; a post for
+    several servers stays queued until each has had it; the last bytes
+    up to MaxPostSize accepted
+  * updatenews -g goes on after articles it can't get
+  * Spool: several cases fixed where a process killed while it wrote
+    left a group's database or a part of the history to be moved aside
+  * History on: articles by Message-ID served from the spool when any
+    group the client may read holds them; shorter locks
+  * newscacheclean leaves the access times of the databases alone
+  * libwrap: LOCAL, KNOWN, UNKNOWN and PARANOID work for clients without
+    a valid name
+  * newscache -p prints not-cached and not-setpostflag
+
+ -- Billy G. <newscache-maintainer@pugleaf.net>  Tue, 29 Dec 2026 12:00:00 +0000
+
 newscache (1.3.23-1) unstable; urgency=medium
 
   * TLS for client connections: TLSListenTo, TLSCertFile, TLSKeyFile,
