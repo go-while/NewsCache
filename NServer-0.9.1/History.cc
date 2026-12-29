@@ -339,9 +339,16 @@ Shard *shard(int n, bool existing_only = false)
 	Shard & s = shards[n];
 	if (spool.empty())
 		return NULL;
-	if (s.pid == getpid()) {
-		if (s.usable)
+	if (s.pid == getpid() && s.usable) {
+		// newscacheclean removes the files when the history takes too
+		// much space, and a damaged one is moved aside: this process
+		// went on in the file without a name, where no other session
+		// saw what it added.
+		if (s.is_named_file())
 			return &s;
+		reset_shard(s, "was removed or replaced", false);
+	}
+	if (s.pid == getpid()) {
 		// The last attempts to open it failed (EMFILE, ENOSPC, ...
 		// may have been short-lived): try again later, but not at
 		// every call, which would cost an open() each time for a

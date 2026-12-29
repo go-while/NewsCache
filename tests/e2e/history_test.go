@@ -756,6 +756,59 @@ func TestHistorySpoolSize(t *testing.T) {
 	})
 }
 
+// TestHistoryRemovedWhileOpen: newscacheclean removes the history while a
+// session has it open. The session went on in the removed files, so the
+// article it reads from the spool afterwards got no new history entry, and
+// an offline session answered 430 for its Message-ID.
+func TestHistoryRemovedWhileOpen(t *testing.T) {
+	e := historyEnv(t)
+	bin := filepath.Join(filepath.Dir(e.Bin), "newscacheclean")
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("newscacheclean not found next to %s", e.Bin)
+	}
+	e.GroupTimeout = 600
+	ids := e.addArticles("test.alpha", 64)
+	c := e.session()
+	c.Cmd("GROUP test.alpha")
+	if code, line := c.Cmd("XOVER 1-64"); code != 224 {
+		t.Fatalf("XOVER: %q", line)
+	}
+	c.ReadDotLines()
+	read := func() {
+		t.Helper()
+		if code, line := c.Cmd("ARTICLE 1"); code != 220 {
+			t.Fatalf("ARTICLE 1: %q", line)
+		}
+		c.ReadDotLines()
+	}
+	read()
+	// just over half of SpoolSize, so that the group itself fits
+	kb := historyKB(t, e)
+	if kb < 1 {
+		kb = 1
+	}
+	e.Extra += fmt.Sprintf("SpoolSize %d\n", 2*kb-1)
+	e.writeConf()
+	if out, err := exec.Command(bin, "-c", e.Conf).CombinedOutput(); err != nil {
+		t.Fatalf("newscacheclean: %v\n%s", err, out)
+	}
+	if m := historyFiles(t, e); len(m) != 0 {
+		t.Fatalf("history files kept: %q", m)
+	}
+	fetched := e.Upstream.Count("ARTICLE")
+	read()
+	if n := e.Upstream.Count("ARTICLE"); n != fetched {
+		t.Fatalf("ARTICLE 1 was fetched again, want it from the spool")
+	}
+	e.ServerOptions = "offline"
+	o := e.session()
+	if code, line := o.Cmd("ARTICLE %s", ids[0]); code != 220 {
+		t.Errorf("ARTICLE %s offline: %q, want 220", ids[0], line)
+	} else {
+		o.ReadDotLines()
+	}
+}
+
 // TestMessageIDReadableOverviewOnly: a crosspost with an odd Newsgroups
 // header, of which the spool has the overview record in a group the client
 // may read and the body only in one it may not read. The read right was
