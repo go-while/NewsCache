@@ -2894,6 +2894,25 @@ static const char *repeated_post_header(const string &text)
 	return NULL;
 }
 
+// Whether a line of the head starts with a ".". The article is kept and
+// sent on as it came (dot-stuffed), and the news server takes that dot off
+// (RFC 3977 3.1.1): it reads ". a.b" as a continuation line and ".Control:"
+// as Control, headers that the checks here haven't seen. No known header
+// starts with a ".", so such an article is refused.
+static bool dot_in_post_head(const string &text)
+{
+	size_t start = 0;
+	while (start < text.size()) {
+		size_t end = text.find("\r\n", start);
+		if (end == string::npos || end == start)
+			return false;
+		if (text[start] == '.')
+			return true;
+		start = end + 2;
+	}
+	return false;
+}
+
 #ifdef NEWSCACHE_TEST_SIGNAL_WINDOW
 // Compiled test fixture only: SIGTERM once in a POST, after the command
 // loop's last look at Xsignal, at the point NEWSCACHE_TEST_SIGTERM_BEFORE
@@ -3002,6 +3021,13 @@ int ns_post(ClientData * clt, int argc, char *argv[])
 			return -1;
 		}
 		art.settext(text);
+		if (dot_in_post_head(text)) {
+			slog.p(Logger::Notice) << clt->client_logname
+			    << " POST: a header line starts with a \".\","
+			    " not posted\n";
+			(*clt->co) << "441 invalid header line\r\n";
+			return -1;
+		}
 		if (!valid_post_msgid(text, art)) {
 			(*clt->co) << "441 invalid Message-ID header\r\n";
 			return -1;
