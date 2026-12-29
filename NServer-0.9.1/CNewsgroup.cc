@@ -1016,8 +1016,18 @@ const char *CNewsgroup::getover(artnum_t nbr)
 	if (l > gl)
 		l = gl;
 	r = cover_safe(nbr, l);
-	if (r && r <= nbr && freshen(nbr, nbr, &refreshed))
-		return NVNewsgroup::getover(nbr);
+	if (r && r <= nbr && freshen(nbr, nbr, &refreshed)) {
+		// Another session can have moved the index past nbr since
+		// (its cover()), and a stored article that can't be read is
+		// dropped here: neither means that nbr doesn't exist (423),
+		// so the news server is asked.
+		NVLock guard(*this, NVcontainer::ShrdLock);
+		bool known = arrfst <= nbr && nbr <= arrlst &&
+		    stored_over(nbr, over);
+		guard.release();
+		if (known)
+			return over.c_str();
+	}
 	o = pass()->getover(nbr);
 	over = o ? o : "";
 	return over.c_str();
