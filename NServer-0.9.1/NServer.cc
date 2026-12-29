@@ -2220,8 +2220,9 @@ void RServer::article(const char *gname, artnum_t nbr, Article * art)
 		if (NNTP_ISCODE(p, "412") && !_CurrentGroup.name()[0])
 			throw NoSuchGroupError("no such group", ERROR_LOCATION);
 		// 420 -"- since we specified the article nbr
-		// 430 -"- since we specified the article nbr, not the art-id
-		if (strncmp(p, "423", 3) == 0)
+		// 430 is for a message-ID, but some binary servers send it here
+		// too
+		if (NNTP_ISCODE(p, "423") || NNTP_ISCODE(p, "430"))
 			throw NoSuchArticleError(resp, ERROR_LOCATION);
 		string c(buf), e("220");
 		reply_unexpected(resp);
