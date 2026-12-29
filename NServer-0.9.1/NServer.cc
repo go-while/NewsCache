@@ -3513,7 +3513,7 @@ void CServer::article(const char *id, Article * art)
 	MPListEntry *cs = _CurrentServer;
 	if (cs && !(cs->flags & MPListEntry::F_OFFLINE) && ask_article(id, art, failed)) {
 		const char *gname = _CurrentGroup.name()[0] ? _CurrentGroup.name() : NULL;
-		filter_xref(art, gname ? cs : NULL, gname);
+		filter_xref(art, cs, gname);
 		return;
 	}
 	for (unsigned int i = 0; i < _ServerList->entries.size(); i++) {
@@ -3523,7 +3523,7 @@ void CServer::article(const char *id, Article * art)
 			continue;
 		setserver(server);
 		if (ask_article(id, art, failed)) {
-			filter_xref(art, NULL);
+			filter_xref(art, server);
 			return;
 		}
 	}
