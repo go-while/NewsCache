@@ -247,13 +247,15 @@ func TestNewscachecleanKeepsAccessTime(t *testing.T) {
 		t.Skipf("newscacheclean not found next to %s", e.Bin)
 	}
 	e.addArticles("test.alpha", 1)
-	c := e.session()
+	p, c := e.sessionProcess()
 	c.Cmd("GROUP test.alpha")
 	if code, line := c.Cmd("ARTICLE 1"); code != 220 {
 		t.Fatalf("ARTICLE 1: %q", line)
 	}
 	c.ReadDotLines()
-	c.Cmd("QUIT")
+	// (wait for the session's end: on FreeBSD it still changed the
+	// database's times after the QUIT, and so after the Chtimes below)
+	quitSession(t, p, c)
 	db := filepath.Join(e.Spool, "test", "alpha", ".db")
 	atime := time.Now().Add(-60 * 24 * time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(db, atime, atime.Add(-time.Hour)); err != nil {
