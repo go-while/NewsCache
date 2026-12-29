@@ -43,6 +43,8 @@ func TestProtocolConformance(t *testing.T) {
 		// first byte, and tls-capabilities (no STARTTLS listed there)
 		f := newClientTLSFixture(t) // with two articles in test.alpha
 		f.e.Store.AddGroup("test.empty", "empty group")
+		// tls-server-random-unique opens 16 connections at once
+		f.e.MaxConnections = 32
 		f.e.standalone()
 		report := checkConformance(t, conformance.Options{
 			Addr: f.addr, TLS: clientTLSConfig(f.ca, nil), PostGroup: "test.alpha",
@@ -51,17 +53,17 @@ func TestProtocolConformance(t *testing.T) {
 		if pass, _, _ := report.Counts(); pass < 25 {
 			t.Errorf("reader conformance over TLS ran only %d passing checks, want at least 25", pass)
 		}
-		ran := false
+		ran := map[string]bool{}
 		for _, result := range report.Results {
-			if result.Name == "tls-capabilities" {
-				ran = result.Status == conformance.Pass
-			}
+			ran[result.Name] = result.Status == conformance.Pass
 			if result.Status == conformance.Skip && !conformanceSkipAllowed(result, report.Capabilities) {
 				t.Errorf("unexpected skipped check over TLS %s: %s", result.Name, result.Detail)
 			}
 		}
-		if !ran {
-			t.Errorf("tls-capabilities didn't pass over TLS")
+		for _, name := range []string{"tls-capabilities", "tls-server-random-unique"} {
+			if !ran[name] {
+				t.Errorf("%s didn't pass over TLS", name)
+			}
 		}
 	})
 	t.Run("authentication", func(t *testing.T) {
@@ -104,8 +106,8 @@ func conformanceSkipAllowed(result conformance.Result, capabilities []string) bo
 	if strings.HasPrefix(result.Name, "authinfo-") && result.Detail == "no Options.User" {
 		return true
 	}
-	// the "implicit TLS" fixture runs it over TLS
-	if result.Name == "tls-capabilities" && strings.HasPrefix(result.Detail, "no Options.TLS") {
+	// the "implicit TLS" fixture runs them over TLS
+	if (result.Name == "tls-capabilities" || result.Name == "tls-server-random-unique") && strings.HasPrefix(result.Detail, "no Options.TLS") {
 		return true
 	}
 	// STARTTLS is for plain connections
@@ -156,6 +158,7 @@ func TestConformanceSkipPolicy(t *testing.T) {
 		{"stream", "temporarily unavailable", "", nil, false},
 		{"stream", "STREAMING not advertised", "", nil, false},
 		{"tls-capabilities", "no Options.TLS: the connection is plain", "", nil, true},
+		{"tls-server-random-unique", "no Options.TLS: the connection is plain", "", nil, true},
 		{"starttls-twice", "the connection is TLS from the first byte (Options.TLS): STARTTLS is for plain connections", "", nil, true},
 		{"greeting", "the connection is TLS from the first byte", "", nil, false},
 	} {
