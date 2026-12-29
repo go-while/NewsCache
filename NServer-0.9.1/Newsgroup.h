@@ -34,9 +34,10 @@
 /*
  * NewsCache asks its news server for overview records and article
  * lists in steps of at most OVERVIEW_CHUNK article numbers, and only
- * for the numbers a client asked for. The spool keeps an index of at
- * most MAX_INDEX_SPAN numbers per group (8 bytes each); what lies
- * further back is passed through from the news server uncached.
+ * for the numbers a client asked for. The spool keeps an index of the
+ * newest MAX_INDEX_SPAN numbers per group at most (8 bytes each), and the
+ * rest of the chunk they start in; what lies further back is passed
+ * through from the news server uncached.
  */
 #define OVERVIEW_CHUNK 10000ULL
 #define MAX_INDEX_SPAN 10000000ULL

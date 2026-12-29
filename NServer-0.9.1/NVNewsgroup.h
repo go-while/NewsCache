@@ -62,7 +62,8 @@ class NVNewsgroup:public Newsgroup, protected NVArray {
 
 	// The group's article numbers on the news server, from setsize.
 	// The spool's index (NVArray) covers only the part clients asked
-	// for (see cover), at most MAX_INDEX_SPAN numbers.
+	// for (see cover), at most the newest MAX_INDEX_SPAN numbers and
+	// the rest of the first one's chunk.
 	artnum_t _gfirst, _glast;
 	int _ghave;
 
