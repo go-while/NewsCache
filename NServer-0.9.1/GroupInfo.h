@@ -112,7 +112,8 @@ class GroupInfo {
 			throw NSError("gd not in form name int int flag",
 				      ERROR_LOCATION);
 
-		if (_fst > _lst)
+		// ("0 0" is an empty group too: there is no article 0)
+		if (_fst > _lst || _lst == 0)
 			_n = 0;
 		else
 			_n = _lst - _fst + 1;
