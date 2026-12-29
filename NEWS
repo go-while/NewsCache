@@ -1,3 +1,434 @@
+Release 1.3.24:
+Billy G. - 2026-12-29
+
+Upgrading:
+* 1.3.23 was tagged, but not published as a release. Coming from 1.3.22,
+  read the "Upgrading" part of 1.3.23 below too: among others, user names
+  and passwords shorter than 10 bytes are refused after the upgrade.
+* With libwrap, check hosts.allow and hosts.deny: LOCAL and KNOWN no
+  longer match clients whose address has no name or one that isn't its
+  own. UNKNOWN now matches those without a name, PARANOID those with a
+  name that isn't their own (see Bug fixes).
+
+Bug fixes:
+* In cached groups (the default), a LISTGROUP to the news server that
+  didn't complete was taken as its complete list: when the reply was
+  cut off by the network, when the news server answered it with 403, or
+  when the connection for it closed right after the greeting, NewsCache
+  assumed the server had every article of the range, and still marked
+  the range as synchronized. Articles the news server had deleted stayed
+  listed (XOVER, STAT, ARTICLE from the spool) for another group timeout.
+  updatenews -g and -o marked the range the same way. In a client
+  session such a range now counts as synchronized only for a short
+  pause, a quarter of the group timeout and at most a minute: what came
+  is stored and served, nothing is removed, and the first request after
+  the pause synchronizes the range again, which removes the deleted
+  articles. So a news server that keeps failing is asked once per
+  pause, not on every request. updatenews clears the range's mark
+  instead, so the next request synchronizes it. A refusal such as 403
+  or 502 no longer switches LISTGROUP off for the rest of the session
+  (or updatenews run), which made the next synchronization skip the
+  list and mark the range for the whole timeout; only a reply that says
+  LISTGROUP isn't supported (500, 501, 503) does. The pause is kept in
+  the spool's index in a form that an older version reads as not
+  synchronized, so going back to one is safe on 64-bit builds; on a
+  32-bit build an older version can take it for a whole
+  synchronization when the group's last article number went down, and
+  the marks are right again within one group timeout.
+* In cached groups (the default), when the spool was full (no space
+  left, or the file size limit) as a group's cached range moved (a
+  client asked for articles far above the cached ones, or the news
+  server's numbers changed), the articles that were to leave the cache
+  were already removed, but the range stayed where it was and was still
+  marked as synchronized. Until the group timeout ran out, XOVER, OVER,
+  XHDR, HDR and XPAT left those articles out of the list and still
+  ended it with ".", STAT answered 423 for them, and NEXT and LAST
+  skipped them. The marks of the parts that lose articles are now
+  cleared before the articles are removed, so that, if the move fails,
+  those parts are fetched from the news server again on the next
+  request; a refresh of such a part that was under way at the time
+  (another client's, or updatenews -g) no longer marks it, and the
+  client's command gets those articles from the news server. When the
+  move succeeds, nothing changes.
+  When another client's request moved the cached range past an article
+  while a client waited for the news server, STAT no longer answers 423
+  for it and NEXT and LAST no longer skip it.
+* In cached groups (the default), when the news server refused the
+  overview of a range (502 or 412 to OVER, or 403 to OVER and then to
+  XOVER) or its fetch failed in another way than a disk error (also an
+  out-of-memory error), XOVER, OVER, XHDR, HDR, XPAT and the LISTGROUP
+  fallback printed what the spool held as the complete list: records
+  were missing and the list still ended with ".". STAT, NEXT and LAST
+  took such articles as missing (STAT answered 423). Such a range is
+  now asked for from the news server again, as after a disk error; when
+  that fails too, the client gets 403, or the connection is closed if
+  part of a list was sent, as in not-cached groups. A damaged group
+  database found while storing the overview is now handled like one
+  found elsewhere: the command is run once more on the new database
+  (updatenews: the prefetch), instead of printing from the empty one.
+* A news server that answered every OVER with as many records as the
+  range allows, all of them the record of its first article, made
+  NewsCache ask again from the next number on, one number at a time:
+  up to 10000 requests and about 50 million records for one range of
+  10000 article numbers, every one of them held in memory (a session or
+  updatenews could run out of memory), and up to two minutes per reply,
+  while other sessions that needed the range waited. All the OVER
+  replies for one such range now have limits together, however many
+  requests they take: twice its numbers plus 16 records, 16385 bytes
+  per number (plus 16), and five minutes. Typical records have a few
+  hundred bytes, a few KB with long References, so a typical range
+  stays far below the row and byte limits. Past a limit the range isn't
+  marked as synchronized and the log says "upstream overview chunk limit
+  exceeded" (or "deadline"). The records that arrived before it are
+  kept, one per article, so the next request continues from there.
+  NewsCache then asks the news server once more, directly, with the
+  same limits; the client gets the records or 403. So each range of
+  10000 numbers a request asks for can take up to about twice the five
+  minutes (the refresh, then the direct request), plus the waits for
+  status lines. A news
+  server that sends far more rows than the range has records, or takes
+  longer than five minutes for one range, now fails where it used to
+  go on.
+* A refusal of OVER and then of XOVER that doesn't say the command is
+  unsupported (403, a 480 when no login is configured, a rate limit)
+  turned both off for the rest of the process: every later overview
+  request failed with "neither OVER nor XOVER" without asking the news
+  server again, in a client session for every later overview command,
+  in updatenews for every later group of the run. Such a refusal now
+  fails only the request it answers. OVER or XOVER is turned off only
+  when the news server answers 500, 501 or 503 (without closing the
+  connection) or with a positive reply that isn't 224, as for LISTGROUP.
+  A news server that refuses OVER for good with a 403 (or a 480 without
+  a login) now gets one OVER per request that it refuses before XOVER
+  is tried (logged once per client session or updatenews run, at
+  Notice, as "refused OVER"); "Commands not-over" in its server entry
+  turns OVER off for it.
+* A news server that answers commands it doesn't know with 400 and keeps
+  the connection open: NewsCache took the 400 to OVER for a close,
+  connected again until Retries ran out, and clients got 403 instead of
+  the overview. OVER and LISTGROUP now count as not supported when a new
+  connection answers 400 too (or no retry is left), and XOVER is used.
+  After a login (User, Password), OVER isn't sent to a server whose
+  CAPABILITIES doesn't list it.
+* A news server that answers ARTICLE with an article number with 430
+  instead of 423 (some binary servers do): clients got 403, as if the
+  server had failed, and updatenews -g gave up its step after three of
+  them in a row. It counts as 423.
+* Any reply other than 200 or 201 to MODE READER, or other than 215 to
+  LIST OVERVIEW.FMT, while NewsCache set up a connection turned that
+  command off for the news server for the rest of the process (a client
+  session, an updatenews run): a passing "400 service unavailable", a 403,
+  a 480 or a rate limit there, and no later connection sent MODE READER
+  (or LIST OVERVIEW.FMT) again. A news server that needs MODE READER then
+  refused every reader command. Now a 400 to MODE READER, or a 503 (to
+  LIST OVERVIEW.FMT also a 400) with the connection already closed behind
+  it, counts as a closed connection, and a new one is made, up to Retries
+  times; so is one that the server closes at the next set-up command
+  after such a 503 or 400. Only 500, 501 or an unexpected positive reply
+  (or a 503 to MODE READER on a connection that answers the next command)
+  turns the command off; after a positive reply, which may come with
+  lines that were read as the reply to the next command, the connection
+  is now made again. With Options starttls, a 483 (encryption required)
+  to MODE READER leaves it out on that connection only (it isn't sent
+  after STARTTLS). Another refusal of MODE READER (403, 502, a 480
+  without a login, a 483 without starttls) gives up that connection like
+  one that couldn't be made. Any other reply to LIST OVERVIEW.FMT leaves
+  the standard overview format for that connection. The next connection
+  sends the command again. These refusals are logged once per process.
+* When the news server (or a load balancer in front of it) greeted and
+  then closed the connection while NewsCache set it up, at MODE READER,
+  STARTTLS, AUTHINFO, COMPRESS or LIST OVERVIEW.FMT, the command failed
+  at once (the client got 403, updatenews skipped the group or chunk),
+  instead of a new connection being made up to Retries times, as for a
+  close at the greeting. The same for a reply there that took longer
+  than a status line's limit. When this happened while a command made a
+  new connection after a lost one, it went past that command's retries
+  too, and a LIST ACTIVE with a pattern was then given up for the rest of
+  the process (the whole list was fetched instead). Such a connection is
+  now made again, up to Retries times. A refused login or STARTTLS still
+  fails at once (a failed TLS handshake after the 382 too, as a
+  connection that couldn't be made), and a part of a status line that
+  came before the close is never taken as the reply (the GROUP that
+  NewsCache sends again on a new connection could store the article
+  numbers of a cut "211" line, and a client's GROUP within GroupTimeout
+  showed them).
+  With Retries 0, a connection that broke during a command stayed in
+  place, and every later command of the session failed on it without a
+  new connection; it is closed now, and the next command connects again.
+* A news server that sent a status line (its greeting, the first line of
+  a reply, the reply to a posted article) a byte at a time, each byte
+  within ReadTimeout, held the client's session for the whole line: up to
+  16384 times ReadTimeout, and on the first fill of the active list the
+  refresh lock that other sessions wait for. ReadTimeout limits each wait
+  for data, not a line. A status line now has to arrive whole within
+  ReadTimeout + 60 seconds; then the connection is closed. The greeting,
+  the reply to a command and the reply to a command of the connection
+  set-up (MODE READER, STARTTLS, AUTHINFO, COMPRESS, LIST OVERVIEW.FMT)
+  are then tried again on a new connection (Retries) or the client gets
+  403, as for a server that stops answering. A post whose 240 doesn't
+  come in time is sent again on a new connection; a server that kept the
+  first copy may refuse the second one (441), and the client gets that
+  answer. When the retries are used up, the post goes to the spool queue
+  and the client gets 240.
+  ReadTimeout 0 still means no timeout. Every attempt, and every
+  connection set-up within it, can wait up to that limit, so with the
+  defaults a command can still wait well over an hour; the limit bounds
+  it, it doesn't make it short.
+* When the connection to a news server broke and the group selected on it
+  is gone there, the next command failed even if it had nothing to do with
+  that group: `GROUP` got 411 for a group that exists, `POST` got 441
+  without the article being sent or queued, and `ARTICLE <message-id>` got
+  403 without asking the other servers.
+* When the news server asks for the login again in the middle of a
+  session and the connection breaks during that login, the command is
+  sent again on the new, logged-in connection; NewsCache sent the
+  login once more there, and a server that allows one login (502)
+  made the command fail.
+* A lookup by Message-ID tries the other news servers when one replies
+  with a different identifier or a temporary error. If all servers
+  report the article missing, the client gets 430. If a lookup failed
+  and no server supplies the article, the client gets 403. ARTICLE,
+  HEAD, BODY and STAT return the verified NNTP identifier in the status
+  line, including when the provider assigned it to an article with a
+  different or absent Message-ID header. ARTICLE and HEAD preserve the
+  original headers.
+* ARTICLE, HEAD, BODY, STAT and HDR without an article number answered
+  423 when the current article no longer existed; they answer 420 now
+  (RFC 3977 6.2.1.2, 8.5.2). 423 stays for a number the client gave.
+* By Message-ID, HDR Bytes and XHDR Bytes return the article's Bytes
+  header, and XPAT Bytes matches against that header. When it is absent,
+  HDR returns an empty value, XHDR returns (none), and XPAT returns no
+  matches. These commands used to substitute the article size. HDR :bytes
+  returns the article size.
+* ARTICLE, HEAD, BODY, STAT, HDR, XHDR and XPAT by message-ID answered
+  502 (or 480) for an article the spool holds in a group the client may
+  read when the article's Newsgroups header held a control byte (seen on
+  a real server: a BEL after each comma) or named no group the client may
+  read, because the read right came from that header alone. An article
+  found in the spool under a readable group is now as readable as by
+  number there; otherwise the Newsgroups header still decides, and a
+  refusal is logged.
+* With `History on`, a crossposted article whose body the spool holds only
+  in a group the client may not read is served by message-ID again when the
+  spool also has its overview record in a group the client may read. It was
+  refused (502 or 480) when its Newsgroups header gives no read right, e.g.
+  because of a control byte in it.
+* With History on, an article crossposted to several groups was looked
+  for by message-ID only in the first group whose overview record
+  matched (the current group first); offline, when that group had only
+  the overview record, the reader got 430 although another group held
+  the article. A group that holds the article itself is used first now.
+* In cached groups, overview records far below the cached range, which are
+  passed on without being stored, are fetched anew after `GroupTimeout`. An
+  article cancelled on the news server stayed in `OVER` and `STAT` for the
+  rest of the connection when the group's first and last numbers were
+  unchanged.
+* A group with `Options not-cached` that a client selects again after
+  `GroupTimeout` fetches its overview records anew, as documented: an
+  article cancelled on the news server no longer stays in `OVER` and
+  `STAT` for the rest of the connection when the group's first and last
+  numbers are unchanged.
+* When an offline reader sees a lower last article number advertised for
+  a group, NewsCache caps the overview synchronization mark at that number.
+  If the range grows again before the group timeout, updatenews and
+  online readers fetch the missing overview records.
+* In cached groups, STAT answered 423 and NEXT and LAST skipped an article
+  the news server has when another client's request moved the group's cached
+  range while NewsCache asked for the group's current numbers. A group
+  database found damaged at that moment gave an empty list that looked
+  complete. The records come from the news server then.
+* A stored article that turned out to be unreadable (no Message-ID, or
+  text NewsCache cannot parse as an article) was dropped from the
+  spool, but its block of 10000 article numbers stayed marked as
+  synchronized: XOVER, XHDR, XPAT and HDR left it out, NEXT and LAST
+  skipped it, and STAT by number answered 423, until the group timeout
+  ran out, although the news server still had it. Dropping it now
+  clears the block's mark too, so in a cached group the next such
+  request synchronizes the block with the news server again.
+* A line of the news server's active list whose group name holds a
+  control byte or DEL is now skipped (with a warning in the log). ESC
+  and DEL in a name went on to the clients of LIST ACTIVE as they came,
+  and a name that ended at a vertical tab, form feed or carriage return
+  was taken for another group's, which got that line's numbers. Such
+  names stored by an older version, or by a GROUP command, are not shown
+  in LIST ACTIVE, LIST ACTIVE.TIMES or NEWGROUPS either. A line that
+  starts with a blank (an empty name) is skipped too.
+* With setpostflag (the default), the groups of a news server that
+  allows no posting (it greets with 201) get the posting flag n in the
+  active list. A process that fetched the list before it had talked to
+  that server, such as updatenews -a or a session whose first command
+  was LIST ACTIVE, kept the flag the server's list gave (usually y), so
+  LIST ACTIVE and NEWGROUPS showed posting as allowed there.
+  A list stored before the upgrade gets the right flag at its next
+  refresh.
+* With User and Password set, a news server's posting permission comes
+  from CAPABILITIES after the login: with setpostflag (the default) the
+  groups of a server that greets with 201 but lets the account post were
+  all listed read-only (LIST ACTIVE 'n'), and those of a server that
+  takes posting away at login writable.
+* When the connection to the news server broke after a posted article,
+  before the server's reply to it (the server closed it, ReadTimeout or
+  a status line's limit ran out), NewsCache connected again and sent the
+  article again without asking the server first. When the first copy had
+  arrived, the server refused the second one as a duplicate (441), and
+  the client was told that its article was refused (441 invalid
+  article), so the user might post it again under a new Message-ID;
+  updatenews moved such a spooled article to .badArticles. NewsCache now
+  asks the server with STAT before it sends an article again: when the
+  server has it, the post counts as done and nothing is sent again; when
+  that STAT fails too (with one news server for the post), the article
+  is queued in the spool (the client gets 240) and updatenews posts it
+  later, again after a STAT. An article
+  without a Message-ID (dontgenmsgid) can't be asked for: it is still
+  sent again, so it arrives at least once and the server may have it
+  twice. A news server that answers the STAT before the first copy shows
+  there (430) still gets the article again and may refuse it with 441.
+  The STAT has its own Retries, so a post that keeps losing its
+  connection can take longer before it is queued.
+* An article posted through a news server whose account may post but
+  not read (STAT refused with 502 or 480, as NewsCache refuses it for
+  such a login) is posted; it was queued with "240" to the client and
+  never sent, as every later try asked with STAT again.
+* A post queued for several news servers went to .badArticles when one
+  server refused it while another failed (offline, unreachable or an
+  error reply), so that server never got it. It stays queued now until
+  every server not yet reached has had it.
+* A post that one news server refused while another one was offline is
+  queued for the offline one (240), as when one server took it; it got
+  441 before and the offline server never saw it.
+* A session that got SIGTERM or SIGINT just as it began a POST (between
+  the POST line and the "340", or while the 340 couldn't be sent to a
+  client that didn't read) waited for the article until ClientTimeout,
+  and with ClientTimeout 0 for as long as the client kept the
+  connection, after the daemon had stopped: setting up the article's
+  time limit cleared the signal's mark and cancelled the alarm every
+  second that ends such waits. It now ends at once, posting nothing,
+  with "400 ... service discontinued" (without it when the 340 itself
+  couldn't be sent). An article that had arrived completely before the
+  signal is still queued, as before. A signal while the article
+  was being read was answered "400 ... service timed out!" and logged
+  as "ClientTimeout reached"; it gets "service discontinued" now too.
+* POST rejects an article that contains no blank line. A blank line
+  after the headers is sufficient for an empty body. If an old queue
+  entry has unterminated headers, updatenews logs its filename, moves
+  it to .badArticles and continues with the remaining posts.
+* POST accepts articles up to and including MaxPostSize. The terminating
+  dot was counted before the server recognized it, so a CRLF article at
+  the limit or one byte below it received 441.
+* POST through the daemon removed the client's X-NNTP-Posting-Host
+  headers one at a time, scanning the head again from its start for each
+  one: a single article at MaxPostSize with tens of thousands of them
+  behind a large header kept the session's process busy for seconds to
+  minutes of CPU before any news server was contacted. They are now
+  removed in one pass; the article is otherwise forwarded unchanged.
+* `updatenews -g` goes on after an article it can't get because it is
+  larger than `MaxArticleSize` or the news server refuses it. Such an
+  article ended the prefetch of its step of 10000 numbers in every run, so
+  the newer articles there were never prefetched. It is tried again in the
+  next run; an article that is too large is read up to `MaxArticleSize`.
+* updatenews -g: an article the news server lists but answers with 423
+  for now (as some binary servers do while they fetch it from slow
+  storage) was missing from the overview for the whole group timeout.
+* updatenews -g now restores a large article when newscacheclean has
+  removed its body file but kept the group's index. The article is
+  available to offline readers after the next successful prefetch.
+  When the prefetched articles exceed SpoolSize, each cleaner run can
+  evict bodies that the next prefetch downloads again.
+* A process killed while it stored, replaced or dropped an article in
+  a group's spool database (SIGKILL, the OOM killer) no longer leaves
+  the index pointing at a freed or half-written record, which made the
+  next reader move the group's whole database aside or, rarely, serve
+  another article's text under that number.
+* A process killed while a spool database grew (SIGKILL, the OOM
+  killer) no longer makes the other processes that use it move the
+  database aside at their next write, and space that a killed process
+  had added to the file without reserving it can no longer end a
+  process with SIGBUS on a full disk.
+* A process killed while it freed the last record before a spool
+  database's free space (SIGKILL, the OOM killer) no longer leaves the
+  free list's last block ending short of the file.
+* A spool database whose free-space counter went wrong after a process
+  was killed while freeing a record (SIGKILL, the OOM killer) is no
+  longer moved aside as damaged, with all its cached records: the
+  counter is only a statistic.
+* On a full disk, a cached group whose first or last article number
+  changed on the news server is read as before (the spool keeps its
+  old index); every command on it answered 403 until there was space
+  again.
+* A group database larger than 4 GiB no longer treats a record as
+  missing when its file offset is a multiple of 4 GiB. Such a record
+  was fetched again or stored a second time over the slot.
+* A reader that kept a group open across a spool cleanup could remove
+  a large article another reader had just cached in the replacement
+  group and delete its Message-ID history entry. Taking a group out of
+  service now uses its database lock, so a reader of the old database
+  leaves both the replacement article and its history entry intact.
+  Message-ID lookups hold the group lock while checking and removing a
+  stale history entry, so a concurrent refill keeps its new entry.
+  An offline reader opens the replacement on its next group read. An
+  online reader can still request articles and overviews upstream until
+  it selects the group again.
+* A process killed while it updated or removed the oldest message-ID
+  of a history bucket no longer makes the next lookup move that whole
+  history shard (a sixteenth of the message-ID history) aside as
+  damaged.
+* Readers serving an article from the spool no longer take the group's
+  lock when its Message-ID history entry already exists. Since the
+  retired-group fix, readers waited behind updatenews -g while it
+  refilled a group.
+* With History on, newscacheclean read each of the 16 history files
+  whole under one lock when it dropped the entries of removed groups.
+  A session that stored an article whose message-ID belongs to that
+  file waited for the whole file, and held its group's lock meanwhile,
+  so the group's readers waited too: up to seconds with a large
+  history. newscacheclean now reads a history file in parts of about
+  4096 entries and lets go of the lock between them; it checks the
+  entries without the lock. What it drops is unchanged. A history file
+  that changes very much while newscacheclean goes through it is left
+  for the next run, with a warning in the log.
+* newscacheclean prunes existing history shards without allocating missing
+  ones after it has accounted for SpoolSize.
+* newscacheclean no longer changes the access times of the group databases
+  it looks at. On a file system with access times the next run took them
+  for reads, so with the spool over `SpoolSize` groups read recently could
+  be removed before groups that hadn't been read for months.
+* With libwrap, a client whose address has no name, or one that isn't its
+  own, counted as a client named like its address: `LOCAL` in hosts.allow
+  let in any such IPv6 client and `KNOWN` every such client, and `UNKNOWN`
+  and `PARANOID` matched none. libwrap is now told that the name is unknown
+  or doesn't match. Rules for addresses, networks and names are unaffected.
+* Enabling MaxConnectionsPerHost on SIGHUP counts sessions already open
+  from each client host. Previously the daemon started its per-host
+  counts at zero and could admit more sessions than the new limit.
+* newscache -p and XDEBUG dump configuration include not-cached and
+  not-setpostflag when those server options are disabled. Reading a
+  printed configuration used to enable caching and posting-flag
+  rewriting again.
+
+Documentation:
+* The manual says what a full spool disk does: NewsCache goes on serving
+  reads, but a post it would have to queue is refused, a list sent from
+  the cache (OVER, XOVER, HDR, XHDR, XPAT) can leave out articles, and a
+  prefetch run skips the rest of a block of 10000 article numbers (or
+  the whole group); a later run tries again once there is space.
+  SpoolSize is only the target newscacheclean purges the cache down to;
+  keep enough free space.
+
+Other changes:
+* The end-to-end tests that damage the spool databases at a given place
+  (TestCorruptDBMidListCloses, TestActiveStampFromFuture, the
+  behind-header cases of TestCorruptGroupDB, TestCorruptActiveDB and
+  TestUpdatenewsCorruptDB) read the database header in the word size and
+  byte order newscache wrote it in. Before, they knew only 8-byte
+  little-endian files: on 32-bit and big-endian systems (i386, s390x)
+  two of them were skipped and the others damaged the wrong bytes on
+  32-bit ones. A database header they don't know now fails the test.
+* The end-to-end tests use nntp-testkit 0.18.0 (still Go 1.26 or later)
+  and its helpers for free ports, refused and hanging addresses and known
+  bugs, in place of their own copies. Known bugs now run with
+  NNTP_TEST_KNOWN_BUGS=fail. They also check that every TLS connection
+  gets its own random value from the server.
+
 Release 1.3.23:
 Billy G. - 2026-11-17
 
