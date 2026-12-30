@@ -1,6 +1,7 @@
 #ifndef _NSutil_h_
 #define _NSutil_h_
 
+#include <time.h>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,13 @@ extern bool valid_host_name(const char *name);
  * 		will be returned.
  */
 extern int matchgroup(const char *pattern, const char *group);
+
+/**
+ * Whether an account is expired at the time now. expire is sp_expire of
+ * shadow(5): the day (since 1970) from which it is, -1 for never. 0 is
+ * expired, as for PAM's pam_unix (chage -E 0).
+ */
+extern bool account_expired(long expire, time_t now);
 
 /**
  * \author Thomas Gschwind

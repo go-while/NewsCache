@@ -1002,6 +1002,11 @@ int check_auth_unix (ClientData *clt)
 	if (!pw || !(pw->pw_name) || !(pw->pw_passwd)
 	    || !(pw->pw_passwd[0]))
 		return -1;
+	bool expired = false;
+#if defined(__FreeBSD__) || defined(__NetBSD__)
+	// (no shadow(5): root's getpwnam gives the hash and the date)
+	expired = pw->pw_expire && pw->pw_expire <= time(NULL);
+#endif
 	pass = pw->pw_passwd;
 	if ((pass[0] == 'x') && (pass[1] == '\0')) {
 #ifdef SHADOW_PASSWORD
@@ -1019,6 +1024,7 @@ int check_auth_unix (ClientData *clt)
 				    << ". Use Authentication file: instead\n";
 			return -1;
 		}
+		expired = account_expired(spw->sp_expire, time(NULL));
 		pass = spw->sp_pwdp;
 #else
 		slog.p(Logger::Error)
@@ -1027,6 +1033,11 @@ int check_auth_unix (ClientData *clt)
 		    " shadow password support\n";
 		return -1;
 #endif
+	}
+	if (expired) {
+		slog.p(Logger::Notice) << "Authentication unix: the account "
+		    << clt->auth_user << " has expired\n";
+		return -1;
 	}
 	if (auto_cryptcheck(clt->auth_pass, pass))
 		return -1;

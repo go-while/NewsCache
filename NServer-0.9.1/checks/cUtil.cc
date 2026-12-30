@@ -144,6 +144,11 @@ int main()
 	check_msgids();
 	check_host_names();
 	check_group_names();
+	// shadow(5) accounts: never, expired, today, tomorrow
+	CHECK(!account_expired(-1, 20000 * (time_t) 86400));
+	CHECK(account_expired(0, 20000 * (time_t) 86400));
+	CHECK(account_expired(20000, 20000 * (time_t) 86400));
+	CHECK(!account_expired(20001, 20001 * (time_t) 86400 - 1));
 	char tmpl[] = "/tmp/cUtil.XXXXXX";
 	if (!mkdtemp(tmpl)) {
 		perror("mkdtemp");
