@@ -1139,6 +1139,12 @@ void CNewsgroup::prefetchGroup(int lockgrp)
 					       a / OVERVIEW_CHUNK, lockgrp != 0);
 			prefetchchunk(a, b);
 		}
+		catch(const CorruptDBError &) {
+			// A new, empty database was started: updatenews tries
+			// the group again. (This chunk used to be given up, and
+			// the articles of the next ones fetched, but not stored.)
+			throw;
+		}
 		catch(Error & e) {
 			// (also an article the news server failed to send:
 			// the next run goes on)

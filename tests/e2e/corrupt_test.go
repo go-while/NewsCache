@@ -541,33 +541,7 @@ func TestCorruptDBDuringFetch(t *testing.T) {
 	// whose index entry is damaged now
 	e.Store.AddArticle("test.alpha", groupArticle("test.alpha", 2, []string{"body"}))
 	e.Store.AddArticle("test.alpha", groupArticle("test.alpha", 4, []string{"body"}))
-	db := filepath.Join(e.Spool, "test", "alpha", ".db")
-	b, err := os.ReadFile(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the index entry of 3, in newscache's layout (see nvLayout)
-	l, entry, err := recordSlot(b, 3)
-	if err != nil {
-		t.Fatalf("%s: %v", db, err)
-	}
-	if l.at(b, entry) == 0 {
-		t.Fatalf("%s: article 3 has no index entry (%s)", db, l)
-	}
-	// the index the first session built starts at 1..3 and ends at 10 (as
-	// the old scan for the index required)
-	idx := l.at(b, l.userdataOff())
-	if first, last := l.at(b, idx), l.at(b, idx+l.word); first < 1 || first > 3 || last != 10 {
-		t.Fatalf("%s: index covers %d..%d, want a start in 1..3 and the end 10 (%s)",
-			db, first, last, l)
-	}
-	t.Logf("%s: index entry of 3 at %d broken, NVcontainer layout: %s", db, entry, l)
-	for i := uint64(0); i < l.word; i++ {
-		b[entry+i] = 0xff
-	}
-	if err := os.WriteFile(db, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	db := breakEntry3(t, e)
 	time.Sleep(1100 * time.Millisecond) // GroupTimeout 0: sync again
 
 	c, p := corruptSession(t, e)
@@ -1070,5 +1044,74 @@ func TestNVHeaderFields(t *testing.T) {
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, junk) {
 		t.Errorf("behindHeader changed a file with an unknown header (%v)", err)
+	}
+}
+
+// breakEntry3 damages the index entry of article 3 in the database of
+// test.alpha, whose index starts at 1..3 and ends at 10.
+func breakEntry3(t *testing.T, e *env) string {
+	t.Helper()
+	db := filepath.Join(e.Spool, "test", "alpha", ".db")
+	b, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the index entry of 3, in newscache's layout (see nvLayout)
+	l, entry, err := recordSlot(b, 3)
+	if err != nil {
+		t.Fatalf("%s: %v", db, err)
+	}
+	if l.at(b, entry) == 0 {
+		t.Fatalf("%s: article 3 has no index entry (%s)", db, l)
+	}
+	// the index the first session built starts at 1..3 and ends at 10 (as
+	// the old scan for the index required)
+	idx := l.at(b, l.userdataOff())
+	if first, last := l.at(b, idx), l.at(b, idx+l.word); first < 1 || first > 3 || last != 10 {
+		t.Fatalf("%s: index covers %d..%d, want a start in 1..3 and the end 10 (%s)",
+			db, first, last, l)
+	}
+	t.Logf("%s: index entry of 3 at %d broken, NVcontainer layout: %s", db, entry, l)
+	for i := uint64(0); i < l.word; i++ {
+		b[entry+i] = 0xff
+	}
+	if err := os.WriteFile(db, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// TestUpdatenewsCorruptEntry: updatenews -g finds a damaged index entry
+// in a chunk of the group. It gave the chunk up, and the new, empty database
+// stayed empty. It starts the group again now.
+func TestUpdatenewsCorruptEntry(t *testing.T) {
+	e := newEnv(t)
+	e.addArticles("test.alpha", 10)
+	prefetch := filepath.Join(e.Dir, "prefetch")
+	if err := os.WriteFile(prefetch, []byte("test.alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.Extra = "PrefetchFile " + prefetch
+	c := e.session()
+	c.Cmd("GROUP test.alpha")
+	xover(t, c, 1, 10)
+	c.Cmd("QUIT")
+	db := breakEntry3(t, e)
+	if out, err := exec.Command(updatenewsBin(t, e), "-c", e.Conf, "-g").CombinedOutput(); err != nil {
+		t.Fatalf("updatenews -g: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(db + ".bad"); err != nil {
+		t.Errorf("%s.bad: %v", db, err)
+	}
+	e.Upstream.Close()
+	c = e.session()
+	c.Cmd("GROUP test.alpha")
+	for n := 1; n <= 10; n++ {
+		code, line := c.Cmd("ARTICLE %d", n)
+		if code != 220 {
+			t.Errorf("ARTICLE %d with the news server down: %q", n, line)
+			continue
+		}
+		c.ReadDotLines()
 	}
 }
