@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "NewsgroupFilter.h"
+#include "util.h"
 #include "wildmat.h"
 
 using namespace std;
@@ -199,6 +200,40 @@ int main(int argc, char *argv[])
 			check_combine(c[i].f1, c[i].op, c[i].f2, c[i].want);
 		}
 		cout << endl;
+	}
+
+	// Rules that match equally well: the exact name counts, then the one
+	// with !. The first one did, so "at.x*,!at.x" let at.x in.
+	cout << "equal rules: " << flush;
+	{
+		static const struct {
+			const char *rules;
+			bool x, xy;	// at.x, at.xy
+		} c[] = {
+			{ "at.x*,!at.x", false, true },
+			{ "!at.x,at.x*", false, true },
+			{ "at.x,!at.x*", true, false },
+			{ "!at.x*,at.x", true, false },
+			{ "at.x,!at.x", false, false },
+		};
+		for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+			NewsgroupFilter f(c[i].rules);
+			if ((f.matches("at.x") > 0) == c[i].x
+			    && (f.matches("at.xy") > 0) == c[i].xy
+			    && (matchgroup(c[i].rules, "at.x") > 0) == c[i].x
+			    && (matchgroup(c[i].rules, "at.xy") > 0) == c[i].xy) {
+				cout << "+" << flush;
+			} else {
+				cout << "-" << flush;
+				ef++;
+			}
+		}
+		// a login's rights are added: at.x stays
+		NewsgroupFilter entry("at.x");
+		entry |= NewsgroupFilter("*,!at.x*");
+		bool ok = entry.matches("at.x") > 0 && entry.matches("at.xy") <= 0;
+		ef += !ok;
+		cout << (ok ? "+" : "-") << endl;
 	}
 
 	// Malformed wildmat patterns read past their end (seen with ASan on
