@@ -102,7 +102,11 @@ These are documented and don't need a private report:
   clear. Use TLS for clients (`TLSListenTo`, from 1.3.23), and
   `AuthRequiresTLS yes` to refuse logins without it. STARTTLS for clients is
   not offered.
-- The open points of the code review are public in [REVIEW.md](REVIEW.md).
+- Bugs that are known and not fixed are public: the
+  [issues titled "Known issue"](https://github.com/go-while/NewsCache/issues?q=is%3Aissue+%22Known+issue%22+in%3Atitle).
+  Fixed and decided findings of the code review are in
+  [REVIEW.md](REVIEW.md). Please look there first, also when an AI tool
+  found the problem.
 
 ## Scope
 
