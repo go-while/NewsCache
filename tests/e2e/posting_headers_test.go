@@ -158,3 +158,52 @@ func TestPostAllowsFoldedAndBodyLookalikes(t *testing.T) {
 		t.Errorf("post: %q %v, want 240", line, err)
 	}
 }
+
+// TestPostRejectsDotInHead: a head line that starts with a "." reaches the
+// news server without that dot (dot-stuffing, RFC 3977 3.1.1), so a second
+// group or a second Newsgroups header got past the checks that read the
+// article as it came, and a Control header wasn't seen by them. A dot in
+// the body is allowed.
+func TestPostRejectsDotInHead(t *testing.T) {
+	const from = "From: poster@client.test\r\nSubject: test\r\n"
+	for _, tc := range []struct{ name, head string }{
+		{"folded-group", "Newsgroups: test.alpha\r\n. ,test.secret\r\n" + from},
+		{"newsgroups", ".Newsgroups: test.secret\r\nNewsgroups: test.alpha\r\n" + from},
+		{"control", "Newsgroups: test.alpha\r\n" + from + ".Control: cancel <a@client.test>\r\n"},
+		{"stuffed", "Newsgroups: test.alpha\r\n" + from + "..X-Test: a\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.addArticles("test.alpha", 1)
+			e.addArticles("test.secret", 1)
+			e.AccessList = `AccessList {
+  Client stdin {
+    allow read post
+    List *
+    Read *
+    PostTo test.alpha
+    Authentication none
+  }
+  Default {
+    allow none
+  }
+}`
+			c := e.session()
+			if code, line := c.Cmd("POST"); code != 340 {
+				t.Fatalf("POST: %q", line)
+			}
+			if err := c.Send(tc.head + "\r\nbody\r\n..dot\r\n.\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			if code, line, err := c.ReadStatus(); err != nil || code != 441 {
+				t.Errorf("POST: %q %v, want 441", line, err)
+			}
+			for _, a := range e.Store.Posted() {
+				t.Errorf("the news server took the article with the headers %q", a.Headers)
+			}
+			if code, line := c.Cmd("DATE"); code != 111 {
+				t.Errorf("DATE after the refused post: %q", line)
+			}
+		})
+	}
+}
