@@ -424,7 +424,11 @@ artnum_t NVNewsgroup::cover(artnum_t f, artnum_t l)
 	NVLock guard(*this, NVcontainer::ExclLock);	// (resize_index allocates)
 	if (!is_named_file(true))
 		return 0;	// a retired index no longer covers live requests
-	if (arrfst > arrlst || arrlst < gf || (_ghave && arrfst > _glast)) {
+	// (knownlast: this session's _glast can be older. An
+	// index above it alone is another session's, of newer articles: a read
+	// of an old number threw it away with all its articles)
+	if (arrfst > arrlst || arrlst < gf ||
+	    (_ghave && arrfst > _glast && arrfst > knownlast())) {
 		// no index yet, or none with anything of the group in it
 		lo = chunk_start(want);
 		hi = l;

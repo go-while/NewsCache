@@ -713,3 +713,40 @@ func TestPassedOverviewAfterTimeout(t *testing.T) {
 	wantNumbers(t, "XOVER 4-6 after GroupTimeout", xover(t, c, 4, 6), 4, 6)
 	c.Cmd("QUIT")
 }
+
+// TestOldSessionKeepsNewIndex: a session that selected the group before it
+// grew far beyond the cached numbers reads an old one. The spool holds only new
+// numbers then, all above the last one this session knows: they were taken
+// for leftovers and dropped, with the articles other sessions had cached.
+func TestOldSessionKeepsNewIndex(t *testing.T) {
+	const g = "test.old-session"
+	e := newEnv(t)
+	e.Store.AddGroup(g, "grows")
+	for n := int64(1); n <= 100; n++ {
+		e.Store.AddArticle(g, groupArticle(g, n, []string{"body"}))
+	}
+	old := e.session()
+	old.Cmd("GROUP %s", g)
+	if code, line := old.Cmd("STAT 100"); code != 223 {
+		t.Fatalf("STAT 100: %q", line)
+	}
+	for n := int64(24900); n <= 25000; n++ {
+		e.Store.AddArticle(g, groupArticle(g, n, []string{"body"}))
+	}
+	time.Sleep(1100 * time.Millisecond) // past GroupTimeout 0
+	c := e.session()
+	c.Cmd("GROUP %s", g)
+	article := func(c *client.Conn, n int) {
+		t.Helper()
+		if code, line := c.Cmd("ARTICLE %d", n); code != 220 {
+			t.Fatalf("ARTICLE %d: %q", n, line)
+		}
+		c.ReadDotLines()
+	}
+	article(c, 24950)
+	article(old, 50)
+	e.Upstream.Close()
+	c = e.session()
+	c.Cmd("GROUP %s", g)
+	article(c, 24950) // from the spool
+}
