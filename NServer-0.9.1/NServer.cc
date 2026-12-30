@@ -1613,6 +1613,11 @@ ActiveDB *RServer::active(bool)
 			    << _ServerList->entries[i].
 			    servicename << " failed\n";
 		}
+		catch(const CorruptDBError &) {
+			// not this news server's fault, and the lists stored
+			// before are gone too (see CServer::active)
+			throw;
+		}
 		catch(Error & e) {
 			_active_incomplete = true;
 			slog.p(Logger::Alert)
@@ -3039,7 +3044,16 @@ ActiveDB *CServer::active(bool wait_for_refresh)
 			if (stamp == 0)
 				_NVActiveDB->setmtime(ActiveDB::FIRST_REFRESH_PENDING, 1);
 		}
-		RServer::active();
+		try {
+			RServer::active();
+		}
+		catch(const CorruptDBError &) {
+			// The old list was damaged, and a new, empty database
+			// started: once more, as a first fill. (The empty one
+			// was served as the list until the retry time.)
+			first_fill = true;
+			RServer::active();
+		}
 		if (first_fill && _active_incomplete && !_active_any_complete) {
 			// No news server gave a list, and there is none
 			// yet: LIST ACTIVE answers an error, not an empty
