@@ -64,6 +64,7 @@ static Article *probe_article(artnum_t nbr)
 struct PrefetchProbe:public CNewsgroup {
 	void (*on_fetch) (void *);
 	void *arg;
+	artnum_t big_bad = 0;
 	PrefetchProbe(RServer * rs, OverviewFmt * fmt, const char *dir,
 		      const char *name)
 	:CNewsgroup(rs, fmt, dir, name), on_fetch(NULL), arg(NULL) {
@@ -74,6 +75,12 @@ struct PrefetchProbe:public CNewsgroup {
 			void (*f) (void *) = on_fetch;
 			on_fetch = NULL;
 			f(arg);
+		}
+		if (nbr == big_bad) {
+			// over 15 KB, without the blank line
+			string t = "Message-ID: <big@chunk.invalid>\r\nX: " +
+			    string(20000, 'x') + "\r\n";
+			return new Article(nbr, t.data(), t.size());
 		}
 		return probe_article(nbr);
 	}
@@ -109,6 +116,12 @@ struct PrefetchProbe:public CNewsgroup {
 static void fail_fetch(void *)
 {
 	throw SystemError("the connection broke", -1, ERROR_LOCATION);
+}
+
+// an article without the blank line after its headers
+static void bad_fetch(void *)
+{
+	throw InvalidArticleError("no end of the headers", ERROR_LOCATION);
 }
 
 struct MoveUp {
@@ -335,6 +348,18 @@ static void prefetch_sync(const string & dir)
 		g.grow(10000, 30000);
 		g.prefetch(10500, 19999);
 		CHECK(!g.marked(1, &through));
+	}
+	// articles 1 and 3 can't be used: they are left out, the next ones
+	// are stored (each ended the chunk, in every run)
+	{
+		PrefetchProbe g(&rs, &fmt, dir.c_str(), "test.prefetch.bad");
+		g.setsize(1, 100);
+		g.grow(1, 100);
+		g.on_fetch = bad_fetch;
+		g.big_bad = 3;
+		g.prefetch(1, 100);
+		CHECK(!g.hasrecord(1) && !g.hasrecord(3));
+		CHECK(g.hasrecord(2) && g.hasrecord(100));
 	}
 	// another session moves the group past [1,100] while the articles
 	// are fetched: nothing of [1,100] is in the index, no mark for it
