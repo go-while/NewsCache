@@ -222,7 +222,7 @@ class NewsgroupFilter {
 	 */
 	int matches(const char *newsgroup) const {
 		char c;
-		int j, clen, bmlen = 0, bmrej = 0;
+		int j, clen, bmlen = 0, bmrej = 0, bmstar = 0;
 		int rejrule = 0;
 
 		 j = 0;
@@ -256,8 +256,13 @@ class NewsgroupFilter {
 				break;
 			}
 
-			if (clen > bmlen) {
+			// A tie: the exact name counts before the one with *, and of
+			// two such, the one with !. (It was the first one.)
+			int star = c == '*';
+			if (clen > bmlen || (clen == bmlen && clen > 0 &&
+					     (star < bmstar || (star == bmstar && rejrule)))) {
 				bmlen = clen;
+				bmstar = star;
 				bmrej = rejrule;
 			}
 

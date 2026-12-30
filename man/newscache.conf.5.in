@@ -388,6 +388,7 @@ is a comma seperated list of newsgroups, where the last part of
 newsgroup may be substituted by * standing for any string.  Each 
 newsgroup is retrieved from the news server with the longest match.
 Examples: * (all newsgroups), at.* (the whole at. hierarchy), *,!alt.binaries.* (all newsgroups without alt.binaries hierarchy).
+When two names match a newsgroup equally well, the one without * counts: at.x*,!at.x leaves out at.x, and !at.x*,at.x allows only at.x.
 .IP Authentication
 Type of authentication plus authenication specific options.
 Only
