@@ -231,6 +231,53 @@ func TestCorruptActiveDB(t *testing.T) {
 	}
 }
 
+// TestActiveDamagedDuringRefresh: the refresh of the active list finds a
+// damaged record (opening the file doesn't look at them). The new, empty
+// database was then served as the list, by every session, for a minute.
+func TestActiveDamagedDuringRefresh(t *testing.T) {
+	e := corruptEnv(t)
+	active := filepath.Join(e.Spool, ".active64")
+	c := e.session()
+	c.Cmd("LIST")
+	c.ReadDotLines()
+	c.Cmd("QUIT")
+	b, err := os.ReadFile(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := nvLayoutOf(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the hash table: its size, then the first record of each chain,
+	// which starts with the offset of the next one
+	table, broken := l.at(b, l.userdataOff()), 0
+	for i := uint64(1); i <= l.at(b, table); i++ {
+		if rec := l.at(b, table+i*l.word); rec != 0 {
+			l.put(b, rec+l.word, uint64(len(b))) // the record's size
+			broken++
+		}
+	}
+	if broken == 0 {
+		t.Fatal("no record in the active database")
+	}
+	l.put(b, l.mtimeOff(), 1000000000) // the list is old: refreshed
+	if err := os.WriteFile(active, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"the session that finds the damage", "the next one"} {
+		c := e.session()
+		if code, line := c.Cmd("LIST"); code != 215 {
+			t.Fatalf("%s: LIST: %q", what, line)
+		}
+		if got := c.ReadDotLines(); len(got) != 2 {
+			t.Errorf("%s: LIST: %q, want test.alpha and test.beta", what, got)
+		}
+		c.Cmd("QUIT")
+	}
+	checkMovedAside(t, e, active)
+}
+
 // TestCorruptDBFuzz: random damage anywhere in a group's .db or in
 // .active64 must never crash a session or leave a reply unfinished, and
 // the next session must work again. A list the damage interrupts may end
