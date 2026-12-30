@@ -83,6 +83,15 @@ struct PrefetchProbe:public CNewsgroup {
 	void prefetch(artnum_t a, artnum_t b) {
 		prefetchchunk(a, b);
 	}
+	// What of [f,l] a list leaves to the news server, for each kind.
+	artnum_t gap(int what, artnum_t f, artnum_t l, artnum_t * gap_last) {
+		ostringstream os;
+		*gap_last = 0;
+		return what == 0 ? printoverdb_stored(os, f, l, gap_last) :
+		    what == 1 ? printheaderdb_stored(os, "Subject", f, l, NULL,
+						     gap_last) :
+		    printlistgroup_stored(os, f, l, gap_last);
+	}
 	// a stored article nbr that can't be parsed (its head has no end)
 	void store_bad(artnum_t nbr) {
 		NVLock guard(*this, NVcontainer::ExclLock);
@@ -325,6 +334,20 @@ static void prefetch_sync(const string & dir)
 		g.grow(10000, 30000);
 		g.prefetch(10000, 19999);
 		CHECK(g.marked(1, &through) && through == 19999);
+	}
+	// another session made the index end at 150 while [100,200] is
+	// listed: the rest is a gap for the news server (it was left out,
+	// and the list ended as if complete)
+	{
+		PrefetchProbe g(&rs, &fmt, dir.c_str(), "test.list.end");
+		g.setsize(1, 200);
+		g.grow(1, 150);
+		for (int what = 0; what < 3; what++) {
+			artnum_t last;
+			CHECK(g.gap(what, 100, 200, &last) == 151 && last == 200);
+			CHECK(g.gap(what, 160, 200, &last) == 160 && last == 200);
+			CHECK(g.gap(what, 100, 150, &last) == 0);
+		}
 	}
 	// [a,b] in the middle of the chunk (prefetchGroup's newest
 	// MAX_INDEX_SPAN numbers): 10000..10499 are in the index but weren't

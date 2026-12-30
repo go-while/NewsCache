@@ -1171,8 +1171,14 @@ artnum_t NVNewsgroup::printoverdb_stored(ostream & os, artnum_t f,
 			f = arrfst;
 		}
 		e = arrlst < l ? arrlst : l;
-		if (f > e)
+		if (f > e) {
+			// the index ends below l now: a gap too
+			if (gap_last && f <= l) {
+				*gap_last = l;
+				return f;
+			}
 			break;
+		}
 		for (i = f; i <= l && i <= e; i++) {
 			sprintover(buf, i);
 			last = i;
@@ -1182,7 +1188,7 @@ artnum_t NVNewsgroup::printoverdb_stored(ostream & os, artnum_t f,
 		}
 		guard.release();
 		flush_chunk(os, buf, out);
-		if (!os.good() || last >= e)
+		if (!os.good() || last >= l)
 			break;
 		f = last + 1;
 	}
@@ -1219,8 +1225,13 @@ artnum_t NVNewsgroup::printheaderdb_stored(ostream & os,
 			f = gf;
 		}
 		e = l > gl ? gl : (unsigned long) l;
-		if (f > e)
+		if (f > e) {
+			if (gap_last && f <= l) {	// (as above)
+				*gap_last = l;
+				return f;
+			}
 			break;
+		}
 		for (i = (unsigned long) f; i <= e; i++) {
 			NVArray::sget(i, &data, &szdata);
 			if (data && (*data == article || *data == bigarticle
@@ -1275,7 +1286,7 @@ artnum_t NVNewsgroup::printheaderdb_stored(ostream & os,
 		}
 		guard.release();
 		flush_chunk(os, buf, out);
-		if (!os.good() || last >= e)
+		if (!os.good() || last >= l)
 			break;
 		f = last + 1;
 	}
@@ -1307,8 +1318,13 @@ artnum_t NVNewsgroup::printlistgroup_stored(ostream & os, artnum_t f,
 			f = arrfst;
 		}
 		e = l < arrlst ? l : arrlst;
-		if (f > e)
+		if (f > e) {
+			if (gap_last && f <= l) {	// (as above)
+				*gap_last = l;
+				return f;
+			}
 			break;
+		}
 		for (i = f; i <= e; i++) {
 			if (shas_element(i))
 				buf << i << "\r\n";
@@ -1318,7 +1334,7 @@ artnum_t NVNewsgroup::printlistgroup_stored(ostream & os, artnum_t f,
 		}
 		guard.release();
 		flush_chunk(os, buf, out);
-		if (!os.good() || i >= e)
+		if (!os.good() || i >= l)
 			break;
 		f = i + 1;
 	}
