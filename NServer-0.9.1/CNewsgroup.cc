@@ -1213,6 +1213,14 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 				skipped = true;	// (logged by readarticle)
 				refused = 0;
 			}
+			catch(const InvalidArticleError & e) {
+				// (no blank line after the headers)
+				skipped = true;
+				refused = 0;
+				slog.p(Logger::Warning) << name() << ": article "
+				    << f << " not prefetched: " << e._errtext
+				    << "\n";
+			}
 			catch(const ResponseError & e) {
 				if (++refused == 3)
 					throw;
@@ -1234,6 +1242,14 @@ void CNewsgroup::prefetchchunk(artnum_t a, artnum_t b)
 					NVArray::sget(f, &data, &szdata);
 					if (data)
 						kind[f - a] = *data;
+				}
+				catch(const InvalidArticleError & e) {
+					// (as above: a big one, found here)
+					skipped = true;
+					slog.p(Logger::Warning) << name()
+					    << ": article " << f <<
+					    " not prefetched: " << e._errtext
+					    << "\n";
 				}
 				catch(...) {
 					delete art;
