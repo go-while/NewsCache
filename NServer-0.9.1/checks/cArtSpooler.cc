@@ -188,6 +188,19 @@ int main(void)
 	CHECK(exists(bad + "/art_2"));
 	CHECK(lock_free(lock));
 
+#ifdef __GLIBCXX__
+	// a read error (here EISDIR; libc++ reports it as the end of the
+	// file): nothing is given to post, the file goes to .badArticles
+	CHECK(mkdir((spool + "/art_4").c_str(), 0755) == 0);
+	a = next(sp, name, threw);
+	CHECK(!threw);
+	CHECK(a == NULL);
+	delete a;
+	CHECK(!exists(spool + "/art_4"));
+	CHECK(exists(bad + "/art_4"));
+	CHECK(lock_free(lock));
+#endif
+
 	if (failures) {
 		cerr << failures << " checks failed\n";
 		return 1;

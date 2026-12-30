@@ -258,6 +258,12 @@ Article *ArtSpooler::nextSpooledArt(string & name,
 				pa = new Article();
 				try {
 					pa->read(is);
+					// (What was read before an error of
+					// the disk used to be posted, and the
+					// file removed.)
+					if (is.bad())
+						throw SystemError("read error", -1,
+								  ERROR_LOCATION);
 				}
 				catch(...) {
 					// An article too big to load would
