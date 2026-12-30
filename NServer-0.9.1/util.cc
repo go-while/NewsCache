@@ -248,6 +248,11 @@ int matchgroup(const char *pattern, const char *group)
 	return bmrej ? -bmlen : bmlen;
 }
 
+bool account_expired(long expire, time_t now)
+{
+	return expire >= 0 && now / 86400 >= expire;
+}
+
 const char *getfqdn(void)
 {
 	static char primary_hostname[FQDN_BUFSIZE];
