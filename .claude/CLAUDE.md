@@ -105,8 +105,9 @@ don't edit the same lines of shared files:
   only tests or CI adds none. The release pull request moves them into
   NEWS.
 - REVIEW.md: a fix pull request doesn't edit REVIEW.md. After a batch of
-  merges, one docs pull request moves the open points that were fixed to
-  the fixed table, with their pull request numbers, and adds new findings.
+  merges, one docs pull request adds a row for each finding that was fixed,
+  with its pull request number. A bug that stays for now gets a GitHub issue
+  whose title starts with "Known issue".
 
 Code review findings get one short branch each, from `main`, named
 `fix/<topic>` (for example `fix/hostname-buffer`), with one pull request per

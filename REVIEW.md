@@ -12,8 +12,9 @@ is.
   pull request with a test where possible. Don't collect unrelated fixes on
   one branch.
 - Add each finding to [Findings](#findings) with the pull request that fixed
-  it, or to [Open points](#open-points) if it isn't fixed yet (there are none
-  at the moment).
+  it. One that isn't fixed yet gets a GitHub issue (see
+  [Open points](#open-points)), a security problem a private advisory
+  instead (see [SECURITY.md](SECURITY.md)).
 - When an area is done, set its status to "reviewed" with the date. A later
   pass makes it "reviewed 2×", and so on.
 
@@ -123,8 +124,8 @@ to #446). A live test against a large binary provider then found #448,
 test that fails without the fix. #423 only extended the manual (what a
 full spool disk does), #424 and #454 only updated nntp-testkit, and #407, #438
 and #439 only updated dependencies; they have no row.
-There are no open points left; the ones from 1.3.22 are all in the
-table.
+The open points from 1.3.22 are all in the table; for what is open now see
+[Open points](#open-points).
 
 | Finding | Area | Found by | Fixed in |
 |---|---|---|---|
@@ -536,10 +537,30 @@ table.
 | A news server that answers a command it doesn't know with 400 and keeps the connection open (seen on a large binary provider) was taken for one that closed it: `OVER` was sent again on a new connection until `Retries` ran out, `XOVER` was never tried, and clients got 403 instead of the overview. After a login, a server whose CAPABILITIES don't list OVER gets XOVER at once; otherwise a 400 to OVER or LISTGROUP counts as not supported when a new connection answers 400 too, or no retry is left, and the server doesn't close behind it | 7 | live test (binary provider) | #448 |
 | `updatenews -g` marked a chunk as synchronized although an article LISTGROUP listed got 423 (some binary servers do that while they fetch it from slow storage): the article was missing from the overview until GroupTimeout was over. The chunk stays unmarked, and the next run asks for the article again | 7, 9, 12 | live test (binary provider) | #449 |
 | A news server that answers `ARTICLE <number>` with 430 instead of 423 (seen on a large binary provider): clients got 403, and `updatenews -g` gave up the rest of its step of 10000 numbers after three of them in a row. It counts as 423 | 7, 12 | live test (binary provider) | #453 |
+| `TestNewscachecleanKeepsAccessTime` failed now and then in the FreeBSD job: it set the group database's times while the session's process was still ending, which can set them again. It waits for the process to end | 15 | CI (FreeBSD) | #457 |
+| A group the news server lists with `0 0` (no articles) was given with 1 article by GROUP and LISTGROUP until the group timeout was over | 10 | review of 07be3ce3 (F) | #460 |
+| With History on, a session that was open while newscacheclean removed the history files went on using the removed ones: what it added was lost, and the disk space stayed in use. Each use checks that the file is still the one under its name | 9, 11 | review of 07be3ce3 (B) | #461 |
+| In a group with more than 10000000 numbers, `updatenews -g` and `-o` left out up to 9999 of the newest 10000000, the oldest ones | 9, 12 | review of 07be3ce3 (A) | #462 |
+| STAT answered 423 and NEXT and LAST skipped an article the news server has, when another session moved the group's cached range between the refresh and the look at the record, or when the stored article couldn't be read. The news server is asked then | 9 | review of 07be3ce3 (C) | #463 |
+| An article fetched by message-ID before a GROUP on that news server, or from the server asked second, lost the Xref entries of the groups that server is configured for | 7 | review of 07be3ce3 (E) | #464 |
+| POST didn't look at header lines that start with a ".", which the news server reads without that dot: a client could post to a group that PostTo doesn't allow. Such an article is refused | 2, 7 | review of 87e6dd86 | GHSA-xm24-2ppv-c579 |
+| A session with an old last number emptied the group's cache when it read an old article, once the cached range lay above that number | 9 | review of 87e6dd86 | #467 |
+| Numbers above the end of a group's cached range, when another session made it end earlier during a list, were left out of XOVER, OVER, XHDR, HDR and XPAT, and the list ended as if complete. They come from the news server | 9 | review of 87e6dd86 | #468 |
+| `updatenews -g` gave up a block at a damaged group database, and didn't store the articles of the next ones in the new database. It starts the group again | 9, 12 | review of 87e6dd86 | #469 |
+| `updatenews -g` could stop at an article without the blank line after its headers, in every run | 9, 12 | review of 07be3ce3 | #470 |
+| When a refresh found the active list damaged, LIST ACTIVE and NEWGROUPS were answered with an empty list for up to a minute | 7, 9 | review of 87e6dd86 | #471 |
+| When the disk failed while updatenews read a queued posting, the part read was posted and the file removed. It goes to .badArticles whole (not with libc++, which reports the error as the end of the file) | 8, 12 | review of 87e6dd86 | #472 |
+| In List, Read and PostTo, the first of an exact name and an equally long one with `*` counted: `at.x*,!at.x` let clients read `at.x`. The exact name counts, whatever the order | 4, 10 | review of 87e6dd86 | #473 |
+| `Authentication unix` let users of expired accounts log in (where NewsCache can read the password hashes) | 3 | review of 87e6dd86 | #474 |
 
 ## Open points
 
-None. Everything found so far is fixed (see [Findings](#findings)) or was decided to stay as it is; the decision is in the row.
+Bugs that are known and not fixed are GitHub issues whose title starts with
+["Known issue"](https://github.com/go-while/NewsCache/issues?q=is%3Aissue+%22Known+issue%22+in%3Atitle).
+**Before you report a finding (people and AI reviewers alike), look there and
+in the table above.** Some rows say that something was decided to stay as it
+is, and why. Report it again only if you can show that it does more harm than
+the issue or the row says.
 
 UBSan (`-fsanitize=undefined`, which no CI lane uses) reports "invalid vptr ... memory cannot be printed" only in `TestSpoolFewFiles`, for any object (also the config file's `std::ifstream` at startup): UBSan itself needs free descriptors (a pipe) to check an object, and that test runs newscache with 5 to 16. `prlimit --nofile=5 newscache -p` shows them, 6 or more doesn't. Not a NewsCache bug; for UBSan runs, run without `halt_on_error`/`print_stacktrace` or leave that test out.
 
